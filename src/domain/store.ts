@@ -20,6 +20,7 @@ export interface LedgerEntryView {
   categoryName: string | null;
   friendId: string | null;
   loanId: string | null;
+  relatedEntryId?: string | null;
   title: string | null;
   merchant: string | null;
   note: string | null;
@@ -36,7 +37,8 @@ export interface FriendView {
 export interface IFinanceStore {
   getBalances(): BalancesSnapshot;
   getMonthlySummary(month: YearMonth): MonthlySummary;
-  getCumulativeSavedPaise(): Paise;
+  getCumulativeSavedPaise(beforeMonth?: YearMonth): Paise;
+  carrySavedMonthToMain(month: YearMonth): string;
   listCategoryBalances(includeArchived?: boolean): CategoryBalance[];
   listEntries(filter?: { month?: YearMonth; categoryId?: string; datePrefix?: string }): LedgerEntryView[];
   listFriends(): FriendView[];
@@ -78,9 +80,11 @@ export interface IFinanceStore {
     note?: string;
   }): string;
   recordRepayment(input: { loanId: string; amountPaise: Paise; paidAt?: ISODateTime; note?: string }): string;
+  deleteRepaidLoan(loanId: string): void;
 
   exportBackupSnapshot(includesAttachments?: boolean): BackupSnapshot;
   restoreFromSnapshot(snapshot: BackupSnapshot): void;
   previewCleanup(cutoffIso: ISODateTime): CleanupPreview;
   executeCleanup(cutoffIso: ISODateTime): { deletedCount: number; preservedOpeningMainPaise: Paise };
+  resetAllData(): void;
 }

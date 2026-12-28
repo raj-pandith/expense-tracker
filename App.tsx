@@ -53,10 +53,6 @@ function AppShell() {
                   : 'Settings & Backup'}
           </Text>
         </View>
-        <View style={styles.cashPill}>
-          <Text style={styles.cashPillLabel}>AVAILABLE</Text>
-          <Text style={styles.cashPillVal}>{formatInr(balances.totalAvailableCashPaise)}</Text>
-        </View>
       </View>
 
       {/* Animated Page Viewport */}
@@ -122,9 +118,14 @@ function AppShell() {
               accessibilityState={{ selected: active }}
             >
               <View style={[styles.tabIndicator, active && styles.tabIndicatorActive]} />
-              <Text style={[styles.bottomTabText, active && styles.bottomTabTextActive]}>
-                {t.label}
-              </Text>
+              <View style={styles.tabLabelWrap}>
+                <Text style={[styles.bottomTabText, active && styles.bottomTabTextActive]}>
+                  {t.label}
+                </Text>
+                {t.key === 'friends' && balances.outstandingReceivablesPaise > 0 ? (
+                  <View style={styles.tabRedDot} />
+                ) : null}
+              </View>
             </Pressable>
           );
         })}
@@ -282,5 +283,16 @@ const styles = StyleSheet.create({
   bottomTabTextActive: {
     color: palette.accent,
     fontWeight: '700',
+  },
+  tabLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  tabRedDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: palette.red,
   },
 });

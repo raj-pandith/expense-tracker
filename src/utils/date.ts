@@ -26,6 +26,40 @@ export function isIsoBefore(a: ISODateTime, b: ISODateTime): boolean {
   return new Date(a).getTime() < new Date(b).getTime();
 }
 
+const SHORT_MONTHS = [
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'may',
+  'jun',
+  'jul',
+  'aug',
+  'sep',
+  'oct',
+  'nov',
+  'dec',
+] as const;
+
+export function formatShortDate(isoDate: ISODateTime): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
+  if (!match) return isoDate;
+  const monthIdx = Number.parseInt(match[2], 10) - 1;
+  const monthName = SHORT_MONTHS[monthIdx];
+  if (!monthName) return isoDate;
+  return `${match[3]}-${monthName}-${match[1]}`;
+}
+
+export function formatYearMonth(month: YearMonth): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) return month;
+  const monthIdx = Number.parseInt(match[2], 10) - 1;
+  const monthName = SHORT_MONTHS[monthIdx];
+  if (!monthName) return month;
+  const capitalized = monthName.charAt(0).toUpperCase() + monthName.slice(1);
+  return `${capitalized} ${match[1]}`;
+}
+
 export function nowIso(): ISODateTime {
   return new Date().toISOString();
 }

@@ -4,6 +4,7 @@ import { categories, ledgerEntries, loanRepayments, loans } from '../../data/db/
 import {
   computeBalancesFromLedger,
   computeCategoryBalance,
+  computeMonthCumulativeSavedPaise,
   computeMonthlySummaryFromLedger,
 } from '../calculations/balances';
 import {
@@ -15,18 +16,32 @@ import {
   Paise,
   YearMonth,
 } from '../types';
-import { nowIso, toYearMonth } from '../../utils/date';
+import { formatYearMonth, nowIso, toYearMonth } from '../../utils/date';
 import { asPaise, positivePaise } from '../../utils/money';
 import { generateId } from '../../utils/id';
 
 export class LedgerService {
-  constructor(private readonly db: AppDatabase) {}
+  constructor(
+    private readonly db: AppDatabase,
+    private readonly options?: { manualPriorCarryOver?: boolean },
+  ) {}
+
+  private getMainCutoff(occurredAt?: ISODateTime): YearMonth | undefined {
+    if (!this.options?.manualPriorCarryOver) return undefined;
+    return toYearMonth(occurredAt ?? nowIso());
+  }
 
   getBalances(): BalancesSnapshot {
     const allEntries = this.db.select().from(ledgerEntries).all();
     const allLoans = this.db.select().from(loans).all();
     const allRepayments = this.db.select().from(loanRepayments).all();
-    return computeBalancesFromLedger(allEntries, allLoans, allRepayments);
+    return computeBalancesFromLedger(
+      allEntries,
+      allLoans,
+      allRepayments,
+      0,
+      this.getMainCutoff(),
+    );
   }
 
   getMonthlySummary(month: YearMonth): MonthlySummary {
@@ -34,12 +49,15 @@ export class LedgerService {
     return computeMonthlySummaryFromLedger(month, allEntries);
   }
 
-  getCumulativeSavedPaise(): Paise {
+  getCumulativeSavedPaise(beforeMonth?: YearMonth): Paise {
     const allEntries = this.db.select().from(ledgerEntries).all();
     const months = new Set<YearMonth>();
     for (const entry of allEntries) {
       if (!entry.isReversed) {
-        months.add(toYearMonth(entry.occurredAt));
+        const m = toYearMonth(entry.occurredAt);
+        if (!beforeMonth || m < beforeMonth) {
+          months.add(m);
+        }
       }
     }
     let total = 0;
@@ -52,11 +70,12 @@ export class LedgerService {
   listCategoryBalances(includeArchived = false): CategoryBalance[] {
     const allCats = this.db.select().from(categories).all();
     const allEntries = this.db.select().from(ledgerEntries).all();
+    const monthScope = this.getMainCutoff();
 
     return allCats
       .filter((c) => includeArchived || !c.isArchived)
       .map((c) => {
-        const bal = computeCategoryBalance(c.id, allEntries);
+        const bal = computeCategoryBalance(c.id, allEntries, monthScope);
         return {
           categoryId: c.id,
           name: c.name,
@@ -87,7 +106,13 @@ export class LedgerService {
     return this.db.transaction((tx) => {
       if (input.initialAllocationPaise !== undefined && input.initialAllocationPaise > 0) {
         const amt = positivePaise(input.initialAllocationPaise);
-        const balances = computeBalancesFromLedger(tx.select().from(ledgerEntries).all());
+        const balances = computeBalancesFromLedger(
+          tx.select().from(ledgerEntries).all(),
+          [],
+          [],
+          0,
+          this.getMainCutoff(occurredAt),
+        );
         if (balances.mainMoneyPaise < amt) {
           throw new DomainError(
             'INSUFFICIENT_MAIN_BALANCE',
@@ -193,7 +218,7 @@ export class LedgerService {
       }
 
       const allEntries = tx.select().from(ledgerEntries).all();
-      const bal = computeCategoryBalance(categoryId, allEntries);
+      const bal = computeCategoryBalance(categoryId, allEntries, this.getMainCutoff());
       const returnedPaise = bal.remainingPaise;
 
       if (returnedPaise > 0) {
@@ -227,6 +252,51 @@ export class LedgerService {
 
       return { archived: hasEntries, returnedPaise };
     });
+  }
+
+  carrySavedMonthToMain(month: YearMonth): string {
+    const now = nowIso();
+    const id = generateId('led');
+    const carryKey = `CARRY_SAVED:${month}`;
+
+    this.db.transaction((tx) => {
+      const allEntries = tx.select().from(ledgerEntries).all();
+      const alreadyAdded = allEntries.some(
+        (e) => !e.isReversed && e.relatedEntryId === carryKey,
+      );
+      if (alreadyAdded) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          'Savings for this month were already added to Main Money.',
+        );
+      }
+      const savedPaise = this.options?.manualPriorCarryOver
+        ? computeMonthCumulativeSavedPaise(month, allEntries)
+        : computeMonthlySummaryFromLedger(month, allEntries).savedPaise;
+      if (savedPaise <= 0) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          'No positive savings to add from this month.',
+        );
+      }
+
+      tx.insert(ledgerEntries)
+        .values({
+          id,
+          entryType: 'MONEY_ADDED',
+          amountPaise: savedPaise,
+          occurredAt: now,
+          relatedEntryId: carryKey,
+          title: `Saved from ${formatYearMonth(month)}`,
+          note: `Carried over from ${month}`,
+          isReversed: false,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    });
+
+    return id;
   }
 
   addMoney(input: { amountPaise: Paise; occurredAt?: ISODateTime; note?: string }): string {
@@ -339,7 +409,11 @@ export class LedgerService {
       if (!cat) throw new DomainError('CATEGORY_NOT_FOUND', 'Category not found.');
 
       const allEntries = tx.select().from(ledgerEntries).all();
-      const catBal = computeCategoryBalance(input.categoryId, allEntries);
+      const catBal = computeCategoryBalance(
+        input.categoryId,
+        allEntries,
+        this.getMainCutoff(input.occurredAt),
+      );
       if (catBal.remainingPaise < amt) {
         throw new DomainError(
           'INSUFFICIENT_CATEGORY_BALANCE',
@@ -385,7 +459,11 @@ export class LedgerService {
         if (!cat) throw new DomainError('CATEGORY_NOT_FOUND', 'Category not found.');
         if (cat.isArchived) throw new DomainError('CATEGORY_ARCHIVED', 'Category is archived.');
 
-        const catBal = computeCategoryBalance(input.categoryId, allEntries);
+        const catBal = computeCategoryBalance(
+          input.categoryId,
+          allEntries,
+          this.getMainCutoff(input.occurredAt),
+        );
         if (catBal.remainingPaise < amt) {
           throw new DomainError(
             'INSUFFICIENT_CATEGORY_BALANCE',
@@ -393,7 +471,13 @@ export class LedgerService {
           );
         }
       } else {
-        const balances = computeBalancesFromLedger(allEntries);
+        const balances = computeBalancesFromLedger(
+          allEntries,
+          [],
+          [],
+          0,
+          this.getMainCutoff(input.occurredAt),
+        );
         if (balances.mainMoneyPaise < amt) {
           throw new DomainError(
             'INSUFFICIENT_MAIN_BALANCE',

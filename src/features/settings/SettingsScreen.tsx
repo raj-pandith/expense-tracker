@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFinance } from '../../data/FinanceProvider';
 import { CleanupPreview } from '../../domain/services/cleanupService';
+import { populateSeedData } from '../../domain/services/seedData';
 import { CategoryBalance, DockEdge } from '../../domain/types';
 import {
   BackupSnapshot,
@@ -34,6 +35,7 @@ export function SettingsScreen({
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [editingCategoryName, setEditingCategoryName] = useState('');
   const [editingTopUpInr, setEditingTopUpInr] = useState('');
+  const [confirmReset, setConfirmReset] = useState(false);
   const [nativeFolder, setNativeFolder] = useState<string | null>(null);
   const activeCategories = store.listCategoryBalances();
   const mainMoneyPaise = store.getBalances().mainMoneyPaise;
@@ -111,6 +113,42 @@ export function SettingsScreen({
     setCleanupPreview(null);
     setStatusMsg(`Cleaned ${res.deletedCount} old record(s). Opening balance preserved.`);
     refresh();
+  };
+
+  const handleConfirmResetData = () => {
+    try {
+      setErrorMsg(null);
+      store.resetAllData();
+      setConfirmReset(false);
+      setPendingDeleteCategory(null);
+      setEditingCategoryId(null);
+      setEditingCategoryName('');
+      setEditingTopUpInr('');
+      setCleanupPreview(null);
+      setPendingRestore(null);
+      setStatusMsg('All data has been reset.');
+      refresh();
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not reset data.');
+    }
+  };
+
+  const handleAddSeedData = () => {
+    try {
+      setErrorMsg(null);
+      populateSeedData(store);
+      setConfirmReset(false);
+      setPendingDeleteCategory(null);
+      setEditingCategoryId(null);
+      setEditingCategoryName('');
+      setEditingTopUpInr('');
+      setCleanupPreview(null);
+      setPendingRestore(null);
+      setStatusMsg('Sample seed data added.');
+      refresh();
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not add seed data.');
+    }
   };
 
   const handleSaveCategoryEdit = () => {
@@ -426,6 +464,39 @@ export function SettingsScreen({
             Floating Actions Dock: {fabDock.toUpperCase()} (Tap to switch)
           </Text>
         </Pressable>
+      </View>
+
+      {/* Testing: Reset & Seed Data */}
+      <View style={styles.card}>
+        <Text style={styles.title}>Testing Tools</Text>
+        <Text style={styles.copy}>
+          Load sample data for testing, or clear all categories, transactions, friends, and loans.
+        </Text>
+        {!confirmReset ? (
+          <View style={styles.btnRow}>
+            <Pressable onPress={handleAddSeedData} style={styles.primaryBtn}>
+              <Text style={styles.primaryBtnText}>Add Seed Data</Text>
+            </Pressable>
+            <Pressable onPress={() => setConfirmReset(true)} style={styles.dangerBtn}>
+              <Text style={styles.primaryBtnText}>Reset All Data</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.previewCard}>
+            <Text style={styles.previewTitle}>Reset all data?</Text>
+            <Text style={styles.copy}>
+              This permanently clears all local records and sets Main Money to ₹0.00.
+            </Text>
+            <View style={styles.btnRow}>
+              <Pressable onPress={handleConfirmResetData} style={styles.dangerBtn}>
+                <Text style={styles.primaryBtnText}>Confirm Reset</Text>
+              </Pressable>
+              <Pressable onPress={() => setConfirmReset(false)} style={styles.secondaryBtn}>
+                <Text style={styles.secondaryBtnText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
       </View>
     </ScrollView>
   );

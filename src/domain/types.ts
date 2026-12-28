@@ -55,6 +55,7 @@ export interface LoanSummary {
   outstandingPaise: Paise;
   lentAt: ISODateTime;
   dueAt: ISODateTime | null;
+  lastRepaidAt: ISODateTime | null;
   note: string | null;
   status: LoanStatus;
 }

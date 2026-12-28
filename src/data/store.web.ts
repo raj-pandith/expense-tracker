@@ -2,6 +2,7 @@ import {
   computeBalancesFromLedger,
   computeCategoryBalance,
   computeLoanStatus,
+  computeMonthCumulativeSavedPaise,
   computeMonthlySummaryFromLedger,
 } from '../domain/calculations/balances';
 import { CleanupPreview } from '../domain/services/cleanupService';
@@ -18,7 +19,7 @@ import {
   Paise,
   YearMonth,
 } from '../domain/types';
-import { nowIso, toYearMonth } from '../utils/date';
+import { formatYearMonth, nowIso, toYearMonth } from '../utils/date';
 import { generateId } from '../utils/id';
 import { asPaise, positivePaise } from '../utils/money';
 
@@ -95,18 +96,29 @@ class WebFinanceStore implements IFinanceStore {
     saveState(this.state);
   }
 
-  getBalances(): BalancesSnapshot {
-    return computeBalancesFromLedger(this.state.entries, this.state.loans, this.state.repayments);
+  getBalances(occurredAt?: ISODateTime): BalancesSnapshot {
+    return computeBalancesFromLedger(
+      this.state.entries,
+      this.state.loans,
+      this.state.repayments,
+      0,
+      toYearMonth(occurredAt ?? nowIso()),
+    );
   }
 
   getMonthlySummary(month: YearMonth): MonthlySummary {
     return computeMonthlySummaryFromLedger(month, this.state.entries);
   }
 
-  getCumulativeSavedPaise(): Paise {
+  getCumulativeSavedPaise(beforeMonth?: YearMonth): Paise {
     const months = new Set<YearMonth>();
     for (const e of this.state.entries) {
-      if (!e.isReversed) months.add(toYearMonth(e.occurredAt));
+      if (!e.isReversed) {
+        const m = toYearMonth(e.occurredAt);
+        if (!beforeMonth || m < beforeMonth) {
+          months.add(m);
+        }
+      }
     }
     let total = 0;
     for (const m of months) {
@@ -115,7 +127,42 @@ class WebFinanceStore implements IFinanceStore {
     return asPaise(total);
   }
 
+  carrySavedMonthToMain(month: YearMonth): string {
+    const carryKey = `CARRY_SAVED:${month}`;
+    const alreadyAdded = this.state.entries.some(
+      (e) => !e.isReversed && e.relatedEntryId === carryKey,
+    );
+    if (alreadyAdded) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        'Savings for this month were already added to Main Money.',
+      );
+    }
+    const savedPaise = computeMonthCumulativeSavedPaise(month, this.state.entries);
+    if (savedPaise <= 0) {
+      throw new DomainError('VALIDATION_ERROR', 'No positive savings to add from this month.');
+    }
+    const id = generateId('led');
+    this.state.entries.push({
+      id,
+      entryType: 'MONEY_ADDED',
+      amountPaise: savedPaise,
+      occurredAt: nowIso(),
+      categoryId: null,
+      friendId: null,
+      loanId: null,
+      relatedEntryId: carryKey,
+      title: `Saved from ${formatYearMonth(month)}`,
+      merchant: null,
+      note: `Carried over from ${month}`,
+      isReversed: false,
+    });
+    this.persist();
+    return id;
+  }
+
   listCategoryBalances(includeArchived = false): CategoryBalance[] {
+    const currentMonth = toYearMonth(nowIso());
     return this.state.categories
       .filter((c) => includeArchived || !c.isArchived)
       .map((c) => ({
@@ -124,7 +171,7 @@ class WebFinanceStore implements IFinanceStore {
         colour: c.colour,
         icon: c.icon,
         isArchived: c.isArchived,
-        ...computeCategoryBalance(c.id, this.state.entries),
+        ...computeCategoryBalance(c.id, this.state.entries, currentMonth),
       }));
   }
 
@@ -151,6 +198,7 @@ class WebFinanceStore implements IFinanceStore {
         categoryName: r.categoryId ? (catMap.get(r.categoryId) ?? null) : null,
         friendId: r.friendId,
         loanId: r.loanId,
+        relatedEntryId: r.relatedEntryId,
         title: r.title,
         merchant: r.merchant,
         note: r.note,
@@ -166,8 +214,13 @@ class WebFinanceStore implements IFinanceStore {
     const now = nowIso();
     const friendMap = new Map(this.state.friends.map((f) => [f.id, f.displayName]));
     const repMap = new Map<string, number>();
+    const lastRepaidMap = new Map<string, string>();
     for (const r of this.state.repayments) {
       repMap.set(r.loanId, (repMap.get(r.loanId) ?? 0) + r.amountPaise);
+      const prev = lastRepaidMap.get(r.loanId);
+      if (!prev || r.paidAt > prev) {
+        lastRepaidMap.set(r.loanId, r.paidAt);
+      }
     }
     return this.state.loans.map((loan) => {
       const repaid = repMap.get(loan.id) ?? 0;
@@ -180,6 +233,7 @@ class WebFinanceStore implements IFinanceStore {
         outstandingPaise: asPaise(loan.principalPaise - repaid),
         lentAt: loan.lentAt,
         dueAt: loan.dueAt,
+        lastRepaidAt: lastRepaidMap.get(loan.id) ?? null,
         note: loan.note,
         status: computeLoanStatus(loan.principalPaise, repaid, loan.dueAt, now),
       };
@@ -212,7 +266,7 @@ class WebFinanceStore implements IFinanceStore {
     if (!input.reason.trim()) {
       throw new DomainError('VALIDATION_ERROR', 'Reason is required.');
     }
-    if (this.getBalances().mainMoneyPaise < amt) {
+    if (this.getBalances(input.occurredAt).mainMoneyPaise < amt) {
       throw new DomainError('INSUFFICIENT_MAIN_BALANCE', 'Insufficient Main Money balance.');
     }
     const id = generateId('led');
@@ -243,7 +297,7 @@ class WebFinanceStore implements IFinanceStore {
     const name = input.name.trim();
     if (!name) throw new DomainError('VALIDATION_ERROR', 'Category name is required.');
     const amt = input.initialAllocationPaise ? positivePaise(input.initialAllocationPaise) : 0;
-    if (amt > 0 && this.getBalances().mainMoneyPaise < amt) {
+    if (amt > 0 && this.getBalances(input.occurredAt).mainMoneyPaise < amt) {
       throw new DomainError('INSUFFICIENT_MAIN_BALANCE', 'Insufficient Main Money for allocation.');
     }
     const catId = generateId('cat');
@@ -293,7 +347,7 @@ class WebFinanceStore implements IFinanceStore {
       throw new DomainError('CATEGORY_NOT_FOUND', 'Category not found.');
     }
     const cat = this.state.categories[idx];
-    const bal = computeCategoryBalance(categoryId, this.state.entries);
+    const bal = computeCategoryBalance(categoryId, this.state.entries, toYearMonth(nowIso()));
     const returnedPaise = bal.remainingPaise;
 
     if (returnedPaise > 0) {
@@ -335,7 +389,7 @@ class WebFinanceStore implements IFinanceStore {
     const amt = positivePaise(input.amountPaise);
     const cat = this.state.categories.find((c) => c.id === input.categoryId);
     if (!cat) throw new DomainError('CATEGORY_NOT_FOUND', 'Category not found.');
-    if (this.getBalances().mainMoneyPaise < amt) {
+    if (this.getBalances(input.occurredAt).mainMoneyPaise < amt) {
       throw new DomainError('INSUFFICIENT_MAIN_BALANCE', 'Insufficient Main Money.');
     }
     const id = generateId('led');
@@ -365,7 +419,11 @@ class WebFinanceStore implements IFinanceStore {
     const amt = positivePaise(input.amountPaise);
     const cat = this.state.categories.find((c) => c.id === input.categoryId);
     if (!cat) throw new DomainError('CATEGORY_NOT_FOUND', 'Category not found.');
-    const bal = computeCategoryBalance(cat.id, this.state.entries);
+    const bal = computeCategoryBalance(
+      cat.id,
+      this.state.entries,
+      toYearMonth(input.occurredAt ?? nowIso()),
+    );
     if (bal.remainingPaise < amt) {
       throw new DomainError('INSUFFICIENT_CATEGORY_BALANCE', 'Insufficient category balance.');
     }
@@ -398,11 +456,15 @@ class WebFinanceStore implements IFinanceStore {
   }): string {
     const amt = positivePaise(input.amountPaise);
     if (input.categoryId !== null) {
-      const bal = computeCategoryBalance(input.categoryId, this.state.entries);
+      const bal = computeCategoryBalance(
+        input.categoryId,
+        this.state.entries,
+        toYearMonth(input.occurredAt ?? nowIso()),
+      );
       if (bal.remainingPaise < amt) {
         throw new DomainError('INSUFFICIENT_CATEGORY_BALANCE', 'Insufficient category balance.');
       }
-    } else if (this.getBalances().mainMoneyPaise < amt) {
+    } else if (this.getBalances(input.occurredAt).mainMoneyPaise < amt) {
       throw new DomainError('INSUFFICIENT_MAIN_BALANCE', 'Insufficient Main Money balance.');
     }
     const id = generateId('led');
@@ -472,7 +534,7 @@ class WebFinanceStore implements IFinanceStore {
     const amt = positivePaise(input.principalPaise);
     const friend = this.state.friends.find((f) => f.id === input.friendId);
     if (!friend) throw new DomainError('FRIEND_NOT_FOUND', 'Friend not found.');
-    if (this.getBalances().mainMoneyPaise < amt) {
+    if (this.getBalances(input.lentAt).mainMoneyPaise < amt) {
       throw new DomainError('INSUFFICIENT_MAIN_BALANCE', 'Insufficient Main Money balance.');
     }
     const loanId = generateId('loan');
@@ -543,6 +605,35 @@ class WebFinanceStore implements IFinanceStore {
     });
     this.persist();
     return repId;
+  }
+
+  deleteRepaidLoan(loanId: string): void {
+    const idx = this.state.loans.findIndex((l) => l.id === loanId);
+    if (idx === -1) {
+      throw new DomainError('LOAN_NOT_FOUND', 'Loan not found.');
+    }
+    const loan = this.state.loans[idx];
+    const reps = this.state.repayments.filter((r) => r.loanId === loanId);
+    const repaid = reps.reduce((sum, r) => sum + r.amountPaise, 0);
+    if (loan.principalPaise - repaid > 0) {
+      throw new DomainError('VALIDATION_ERROR', 'Only fully repaid loans can be deleted.');
+    }
+    const lastRepaidAt = reps.reduce<string | null>(
+      (latest, r) => (!latest || r.paidAt > latest ? r.paidAt : latest),
+      null,
+    );
+    const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
+    if (!lastRepaidAt || Date.now() - new Date(lastRepaidAt).getTime() < oneWeekMs) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        'Repaid loans can only be deleted 1 week after final repayment.',
+      );
+    }
+
+    this.state.repayments = this.state.repayments.filter((r) => r.loanId !== loanId);
+    this.state.entries = this.state.entries.filter((e) => e.loanId !== loanId);
+    this.state.loans.splice(idx, 1);
+    this.persist();
   }
 
   exportBackupSnapshot(includesAttachments = false): BackupSnapshot {
@@ -627,6 +718,11 @@ class WebFinanceStore implements IFinanceStore {
       deletedCount: before - this.state.entries.length,
       preservedOpeningMainPaise: preview.openingMainPaiseAtCutoff,
     };
+  }
+
+  resetAllData(): void {
+    this.state = { categories: [], entries: [], friends: [], loans: [], repayments: [] };
+    this.persist();
   }
 }
 

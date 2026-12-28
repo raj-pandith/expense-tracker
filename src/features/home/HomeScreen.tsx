@@ -2,8 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MonthCalendar } from '../../components/MonthCalendar';
 import { useFinance } from '../../data/FinanceProvider';
+import {
+  computeBalancesFromLedger,
+  computeCategoryBalance,
+  computeMonthCumulativeSavedPaise,
+} from '../../domain/calculations/balances';
 import { YearMonth } from '../../domain/types';
 import { elevation, palette, radii, spacing } from '../../theme/tokens';
+import { formatShortDate, formatYearMonth, getMonthBounds } from '../../utils/date';
 import { formatInr } from '../../utils/money';
 
 function shiftMonth(month: YearMonth, delta: number): YearMonth {
@@ -35,25 +41,89 @@ export function HomeScreen({
   onOpenTransactions: (month: YearMonth) => void;
   onOpenFriends: () => void;
 }) {
-  const { store, version } = useFinance();
+  const { store, version, refresh } = useFinance();
   const todayIso = new Date().toISOString().slice(0, 10);
   const currentMonth = todayIso.slice(0, 7);
 
   const [selectedMonth, setSelectedMonth] = useState<YearMonth>(currentMonth);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [showMainMoneyInfo, setShowMainMoneyInfo] = useState(false);
 
-  const balances = useMemo(() => store.getBalances(), [store, version]);
   const summary = useMemo(() => store.getMonthlySummary(selectedMonth), [store, selectedMonth, version]);
-  const cumulativeSaved = useMemo(() => store.getCumulativeSavedPaise(), [store, version]);
-  const categories = useMemo(() => store.listCategoryBalances(), [store, version]);
+  const allEntries = useMemo(() => store.listEntries(), [store, version]);
+  const allCategories = useMemo(() => store.listCategoryBalances(), [store, version]);
   const loans = useMemo(() => store.listLoans(), [store, version]);
   const monthEntries = useMemo(
     () => store.listEntries({ month: selectedMonth }),
     [store, selectedMonth, version],
   );
-  const todayExpenses = useMemo(
-    () => store.listEntries({ datePrefix: todayIso }).filter((e) => !e.isReversed && e.entryType === 'EXPENSE'),
-    [store, todayIso, version],
+
+  const monthEndExclusive = useMemo(
+    () => getMonthBounds(selectedMonth).endExclusive,
+    [selectedMonth],
+  );
+
+  const entriesUpToSelectedMonth = useMemo(
+    () => allEntries.filter((e) => e.occurredAt < monthEndExclusive),
+    [allEntries, monthEndExclusive],
+  );
+
+  const currentBalances = useMemo(() => store.getBalances(), [store, version]);
+
+  const balances = useMemo(() => {
+    if (selectedMonth === currentMonth) {
+      return currentBalances;
+    }
+    const base = computeBalancesFromLedger(
+      entriesUpToSelectedMonth,
+      [],
+      [],
+      0,
+      selectedMonth,
+    );
+    return {
+      ...base,
+      outstandingReceivablesPaise: currentBalances.outstandingReceivablesPaise,
+      totalNetPositionPaise: (base.totalAvailableCashPaise +
+        currentBalances.outstandingReceivablesPaise) as typeof base.totalNetPositionPaise,
+    };
+  }, [currentBalances, currentMonth, entriesUpToSelectedMonth, selectedMonth]);
+
+  const categories = useMemo(() => {
+    return allCategories.map((c) => ({
+      ...c,
+      ...computeCategoryBalance(c.categoryId, allEntries, selectedMonth),
+    }));
+  }, [allCategories, allEntries, selectedMonth]);
+
+  const activeLoansCount = useMemo(
+    () => loans.filter((l) => l.outstandingPaise > 0).length,
+    [loans],
+  );
+
+  const monthlySavingsHistory = useMemo(() => {
+    const months = new Set<YearMonth>();
+    for (const e of allEntries) {
+      if (!e.isReversed) {
+        const m = e.occurredAt.slice(0, 7);
+        if (m < selectedMonth) {
+          months.add(m);
+        }
+      }
+    }
+    return [...months]
+      .sort((a, b) => b.localeCompare(a))
+      .map((month) => ({
+        month,
+        savedPaise: computeMonthCumulativeSavedPaise(month, allEntries),
+        isCarried: allEntries.some(
+          (e) => !e.isReversed && e.relatedEntryId === `CARRY_SAVED:${month}`,
+        ),
+      }));
+  }, [allEntries, selectedMonth]);
+  const cumulativeSaved = useMemo(
+    () => monthlySavingsHistory.reduce((sum, item) => sum + item.savedPaise, 0),
+    [monthlySavingsHistory],
   );
 
   const expenseDates = useMemo(() => {
@@ -73,7 +143,49 @@ export function HomeScreen({
     );
   }, [monthEntries, selectedDate]);
 
-  const todayTotal = todayExpenses.reduce((s, e) => s + e.amountPaise, 0);
+  const mainMoneyBreakdown = useMemo(() => {
+    let priorSavedPaise = 0;
+    let monthlyAddedPaise = 0;
+    let friendRepaidPaise = 0;
+    let returnedFromCategoriesPaise = 0;
+    let allocatedToCategoriesPaise = 0;
+    let friendLentPaise = 0;
+    let removedOrDirectPaise = 0;
+
+    for (const e of monthEntries) {
+      if (e.isReversed) continue;
+      if (e.entryType === 'MONEY_ADDED') {
+        if (e.relatedEntryId?.startsWith('CARRY_SAVED:')) {
+          priorSavedPaise += e.amountPaise;
+        } else {
+          monthlyAddedPaise += e.amountPaise;
+        }
+      } else if (e.entryType === 'FRIEND_REPAYMENT') {
+        friendRepaidPaise += e.amountPaise;
+      } else if (e.entryType === 'CATEGORY_RETURNED') {
+        returnedFromCategoriesPaise += e.amountPaise;
+      } else if (e.entryType === 'CATEGORY_ALLOCATED' || e.entryType === 'CATEGORY_TOP_UP') {
+        allocatedToCategoriesPaise += e.amountPaise;
+      } else if (e.entryType === 'FRIEND_LOAN') {
+        friendLentPaise += e.amountPaise;
+      } else if (
+        e.entryType === 'MONEY_REMOVED' ||
+        (e.entryType === 'EXPENSE' && e.categoryId === null)
+      ) {
+        removedOrDirectPaise += e.amountPaise;
+      }
+    }
+
+    return {
+      priorSavedPaise,
+      monthlyAddedPaise,
+      friendRepaidPaise,
+      returnedFromCategoriesPaise,
+      allocatedToCategoriesPaise,
+      friendLentPaise,
+      removedOrDirectPaise,
+    };
+  }, [monthEntries]);
 
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
@@ -82,20 +194,97 @@ export function HomeScreen({
         <View style={styles.heroRow}>
           <View>
             <Text style={styles.heroLabel}>
-              {selectedMonth === currentMonth ? 'Spent this month' : `Spent in ${selectedMonth}`}
+              {selectedMonth === currentMonth
+                ? 'Spent this month'
+                : `Spent in ${formatYearMonth(selectedMonth)}`}
             </Text>
             <Text style={styles.heroAmount}>{formatInr(summary.spentPaise)}</Text>
           </View>
           <View style={styles.heroRight}>
-            <Text style={styles.heroLabel}>Main Money</Text>
+            <View style={styles.mainMoneyHeader}>
+              <Text style={styles.heroLabel}>Main Money</Text>
+              <Pressable
+                onPress={() => setShowMainMoneyInfo((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityLabel="Main Money breakdown"
+                style={[styles.infoIconBtn, showMainMoneyInfo && styles.infoIconBtnActive]}
+              >
+                <Text style={[styles.infoIconText, showMainMoneyInfo && styles.infoIconTextActive]}>
+                  i
+                </Text>
+              </Pressable>
+            </View>
             <Text style={styles.heroMain}>{formatInr(balances.mainMoneyPaise)}</Text>
           </View>
         </View>
+
+        {showMainMoneyInfo ? (
+          <View style={styles.infoBox}>
+            <View style={styles.infoBoxHeader}>
+              <Text style={styles.infoBoxTitle}>How Main Money is calculated</Text>
+              <Pressable onPress={() => setShowMainMoneyInfo(false)} hitSlop={8}>
+                <Text style={styles.infoBoxClose}>Close</Text>
+              </Pressable>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>+ Saved money (prior months)</Text>
+              <Text style={styles.infoVal}>
+                {formatInr(mainMoneyBreakdown.priorSavedPaise as never)}
+              </Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>+ Monthly added money</Text>
+              <Text style={styles.infoVal}>
+                {formatInr(mainMoneyBreakdown.monthlyAddedPaise as never)}
+              </Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>+ Received money from friend</Text>
+              <Text style={styles.infoVal}>
+                {formatInr(mainMoneyBreakdown.friendRepaidPaise as never)}
+              </Text>
+            </View>
+            {mainMoneyBreakdown.returnedFromCategoriesPaise > 0 ? (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>+ Returned from categories</Text>
+                <Text style={styles.infoVal}>
+                  {formatInr(mainMoneyBreakdown.returnedFromCategoriesPaise as never)}
+                </Text>
+              </View>
+            ) : null}
+            {mainMoneyBreakdown.allocatedToCategoriesPaise > 0 ? (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>- Allocated to categories</Text>
+                <Text style={styles.infoValMuted}>
+                  {formatInr(mainMoneyBreakdown.allocatedToCategoriesPaise as never)}
+                </Text>
+              </View>
+            ) : null}
+            {mainMoneyBreakdown.friendLentPaise > 0 ? (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>- Lent to friends</Text>
+                <Text style={styles.infoValMuted}>
+                  {formatInr(mainMoneyBreakdown.friendLentPaise as never)}
+                </Text>
+              </View>
+            ) : null}
+            {mainMoneyBreakdown.removedOrDirectPaise > 0 ? (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>- Removed money</Text>
+                <Text style={styles.infoValMuted}>
+                  {formatInr(mainMoneyBreakdown.removedOrDirectPaise as never)}
+                </Text>
+              </View>
+            ) : null}
+            <View style={styles.infoDivider} />
+            <View style={styles.infoRow}>
+              <Text style={styles.infoTotalLabel}>Main Money</Text>
+              <Text style={styles.infoTotalVal}>{formatInr(balances.mainMoneyPaise)}</Text>
+            </View>
+          </View>
+        ) : null}
         <View style={styles.heroDivider} />
         <View style={styles.heroSubRow}>
-          <Text style={styles.subStat}>
-            Available Cash: <Text style={styles.subStatStrong}>{formatInr(balances.totalAvailableCashPaise)}</Text>
-          </Text>
           <Text style={styles.subStat}>
             Receivables: <Text style={styles.subStatStrong}>{formatInr(balances.outstandingReceivablesPaise)}</Text>
           </Text>
@@ -105,7 +294,7 @@ export function HomeScreen({
       {/* Section 1: Calendar & Monthly Summary */}
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>{selectedMonth}</Text>
+          <Text style={styles.sectionTitle}>{formatYearMonth(selectedMonth)}</Text>
           <View style={styles.monthNav}>
             <Pressable
               onPress={() => {
@@ -148,7 +337,7 @@ export function HomeScreen({
         {selectedDate ? (
           <View style={styles.datePreview}>
             <Text style={styles.datePreviewTitle}>
-              {selectedDate} · {selectedDateExpenses.length} expense(s)
+              {formatShortDate(selectedDate)} · {selectedDateExpenses.length} expense(s)
             </Text>
             {selectedDateExpenses.map((e) => (
               <Text key={e.id} style={styles.datePreviewRow}>
@@ -166,10 +355,6 @@ export function HomeScreen({
           <View style={styles.metricCell}>
             <Text style={styles.metricLabel}>Spent</Text>
             <Text style={styles.metricVal}>{formatInr(summary.spentPaise)}</Text>
-          </View>
-          <View style={styles.metricCell}>
-            <Text style={styles.metricLabel}>Month-End Cash</Text>
-            <Text style={styles.metricVal}>{formatInr(summary.monthEndAvailablePaise)}</Text>
           </View>
           <View style={styles.metricCell}>
             <Text style={styles.metricLabel}>Saved</Text>
@@ -232,7 +417,8 @@ export function HomeScreen({
       </View>
 
       {/* Section 3: Friends / Receivables */}
-      <View style={styles.section}>
+      <View style={[styles.section, styles.sectionRelative]}>
+        {balances.outstandingReceivablesPaise > 0 ? <View style={styles.receivableDot} /> : null}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Friends & Lending</Text>
           <Pressable onPress={onOpenFriends} style={styles.smallActionBtn}>
@@ -242,28 +428,8 @@ export function HomeScreen({
         <Text style={styles.subStat}>
           Outstanding receivable:{' '}
           <Text style={styles.subStatStrong}>{formatInr(balances.outstandingReceivablesPaise)}</Text>{' '}
-          ({loans.filter((l) => l.outstandingPaise > 0).length} active)
+          ({activeLoansCount} active)
         </Text>
-      </View>
-
-      {/* Section 4: Today's Spending */}
-      <View style={styles.section}>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Today&apos;s Spending</Text>
-          <Text style={styles.subStatStrong}>{formatInr(todayTotal as never)}</Text>
-        </View>
-        {todayExpenses.length === 0 ? (
-          <Text style={styles.emptyText}>No expenses recorded today.</Text>
-        ) : (
-          todayExpenses.slice(0, 5).map((e) => (
-            <View key={e.id} style={styles.todayRow}>
-              <Text style={styles.todayTitle}>
-                {e.title || e.categoryName || 'Direct Main Expense'}
-              </Text>
-              <Text style={styles.todayAmt}>{formatInr(e.amountPaise)}</Text>
-            </View>
-          ))
-        )}
       </View>
 
       {/* Section 5: Cumulative Savings */}
@@ -275,11 +441,47 @@ export function HomeScreen({
             { color: cumulativeSaved < 0 ? palette.red : palette.accent },
           ]}
         >
-          {formatInr(cumulativeSaved)}
+          {formatInr(cumulativeSaved as never)}
         </Text>
         <Text style={styles.emptyText}>
-          Calculated strictly from ledger additions minus expenses and withdrawals.
+          remaining main money + unused category money (up to last month).
         </Text>
+        {monthlySavingsHistory.length > 0 ? (
+          <View style={styles.savingsBreakdown}>
+            {monthlySavingsHistory.map((item) => (
+              <View key={item.month} style={styles.savingsRow}>
+                <Text style={styles.savingsMonth}>{formatYearMonth(item.month)}</Text>
+                <View style={styles.savingsRight}>
+                  <Text
+                    style={[
+                      styles.savingsAmt,
+                      { color: item.savedPaise < 0 ? palette.red : palette.green },
+                    ]}
+                  >
+                    {formatInr(item.savedPaise)}
+                  </Text>
+                  {item.savedPaise > 0 ? (
+                    item.isCarried ? (
+                      <Text style={styles.carriedBadge}>Added ✓</Text>
+                    ) : (
+                      <Pressable
+                        onPress={() => {
+                          store.carrySavedMonthToMain(item.month);
+                          refresh();
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Add ${formatYearMonth(item.month)} savings to Main Money`}
+                        style={styles.carryBtn}
+                      >
+                        <Text style={styles.carryBtnText}>Add to Main</Text>
+                      </Pressable>
+                    )
+                  ) : null}
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </View>
     </ScrollView>
   );
@@ -302,6 +504,52 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   heroRight: { alignItems: 'flex-end' },
+  mainMoneyHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  infoIconBtn: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: palette.border,
+    backgroundColor: palette.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoIconBtnActive: {
+    backgroundColor: palette.accent,
+    borderColor: palette.accent,
+  },
+  infoIconText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: palette.inkMuted,
+    lineHeight: 13,
+  },
+  infoIconTextActive: { color: '#FFFFFF' },
+  infoBox: {
+    marginTop: spacing.md,
+    backgroundColor: palette.surfaceMuted,
+    borderRadius: radii.sm,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: palette.border,
+    gap: 6,
+  },
+  infoBoxHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 2,
+  },
+  infoBoxTitle: { fontSize: 12, fontWeight: '700', color: palette.ink },
+  infoBoxClose: { fontSize: 12, fontWeight: '600', color: palette.accent },
+  infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  infoLabel: { fontSize: 12, color: palette.inkMuted },
+  infoVal: { fontSize: 12, fontWeight: '700', color: palette.green, fontVariant: ['tabular-nums'] },
+  infoValMuted: { fontSize: 12, fontWeight: '600', color: palette.inkMuted, fontVariant: ['tabular-nums'] },
+  infoDivider: { height: 1, backgroundColor: palette.border, marginVertical: 2 },
+  infoTotalLabel: { fontSize: 12, fontWeight: '700', color: palette.ink },
+  infoTotalVal: { fontSize: 13, fontWeight: '800', color: palette.ink, fontVariant: ['tabular-nums'] },
   heroLabel: {
     fontSize: 11,
     fontWeight: '700',
@@ -344,6 +592,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
     ...elevation.card,
+  },
+  sectionRelative: { position: 'relative' },
+  receivableDot: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: palette.red,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -436,4 +694,27 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     fontVariant: ['tabular-nums'],
   },
+  savingsBreakdown: {
+    marginTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: palette.border,
+    paddingTop: spacing.sm,
+    gap: 6,
+  },
+  savingsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  savingsMonth: { fontSize: 13, fontWeight: '600', color: palette.inkMuted },
+  savingsRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  savingsAmt: { fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  carryBtn: {
+    backgroundColor: palette.accentSoft,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.sm,
+  },
+  carryBtnText: { fontSize: 11, fontWeight: '700', color: palette.accent },
+  carriedBadge: { fontSize: 11, fontWeight: '700', color: palette.green },
 });

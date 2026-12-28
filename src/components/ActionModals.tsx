@@ -139,17 +139,18 @@ export function AddExpenseModal({
   }) => void;
 }) {
   const [amount, setAmount] = useState('');
-  const [categoryId, setCategoryId] = useState<string | null>(categories[0]?.categoryId ?? null);
+  const [categoryId, setCategoryId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [merchant, setMerchant] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (visible && (!categoryId || !categories.some((c) => c.categoryId === categoryId))) {
-      setCategoryId(categories[0]?.categoryId ?? null);
+    if (visible) {
+      setCategoryId(null);
+      setError(null);
     }
-  }, [visible, categories, categoryId]);
+  }, [visible]);
 
   const handleSave = () => {
     try {
@@ -161,6 +162,7 @@ export function AddExpenseModal({
       inrToPaise(amount);
       onSubmit({ amountStr: amount, categoryId, title, merchant, note });
       setAmount('');
+      setCategoryId(null);
       setTitle('');
       setMerchant('');
       setNote('');

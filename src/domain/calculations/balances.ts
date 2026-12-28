@@ -18,6 +18,7 @@ export interface LedgerRowLike {
   categoryId: string | null;
   friendId: string | null;
   loanId: string | null;
+  relatedEntryId?: string | null;
   isReversed: boolean;
 }
 
@@ -40,6 +41,7 @@ export function computeBalancesFromLedger(
   loans: readonly LoanRowLike[] = [],
   repayments: readonly RepaymentRowLike[] = [],
   openingMainPaise: number = 0,
+  mainMonthCutoff?: YearMonth,
 ): BalancesSnapshot {
   let main = openingMainPaise;
   let totalCategory = 0;
@@ -47,35 +49,40 @@ export function computeBalancesFromLedger(
   for (const entry of entries) {
     if (entry.isReversed) continue;
     const amt = entry.amountPaise;
+    const affectsMain = !mainMonthCutoff || entry.occurredAt.slice(0, 7) >= mainMonthCutoff;
 
     switch (entry.entryType as LedgerEntryType) {
       case 'MONEY_ADDED':
-        main += amt;
+        if (affectsMain) main += amt;
         break;
       case 'MONEY_REMOVED':
-        main -= amt;
+        if (affectsMain) main -= amt;
         break;
       case 'CATEGORY_ALLOCATED':
       case 'CATEGORY_TOP_UP':
-        main -= amt;
-        totalCategory += amt;
+        if (affectsMain) {
+          main -= amt;
+          totalCategory += amt;
+        }
         break;
       case 'CATEGORY_RETURNED':
-        main += amt;
-        totalCategory -= amt;
-        break;
-      case 'EXPENSE':
-        if (entry.categoryId === null) {
-          main -= amt;
-        } else {
+        if (affectsMain) {
+          main += amt;
           totalCategory -= amt;
         }
         break;
+      case 'EXPENSE':
+        if (entry.categoryId === null) {
+          if (affectsMain) main -= amt;
+        } else {
+          if (affectsMain) totalCategory -= amt;
+        }
+        break;
       case 'FRIEND_LOAN':
-        main -= amt;
+        if (affectsMain) main -= amt;
         break;
       case 'FRIEND_REPAYMENT':
-        main += amt;
+        if (affectsMain) main += amt;
         break;
       case 'CORRECTION':
         // Audit marker for reversed entries; original entry has isReversed = true.
@@ -107,13 +114,18 @@ export function computeBalancesFromLedger(
 export function computeCategoryBalance(
   categoryId: string,
   entries: readonly LedgerRowLike[],
+  month?: YearMonth,
 ): { allocatedPaise: Paise; spentPaise: Paise; returnedPaise: Paise; remainingPaise: Paise } {
   let allocated = 0;
   let spent = 0;
   let returned = 0;
+  const bounds = month ? getMonthBounds(month) : null;
 
   for (const entry of entries) {
     if (entry.isReversed || entry.categoryId !== categoryId) continue;
+    if (bounds && (entry.occurredAt < bounds.start || entry.occurredAt >= bounds.endExclusive)) {
+      continue;
+    }
     const amt = entry.amountPaise;
 
     switch (entry.entryType as LedgerEntryType) {
@@ -159,7 +171,9 @@ export function computeMonthlySummaryFromLedger(
     if (inMonth) {
       switch (entry.entryType as LedgerEntryType) {
         case 'MONEY_ADDED':
-          added += amt;
+          if (!entry.relatedEntryId?.startsWith('CARRY_SAVED:')) {
+            added += amt;
+          }
           break;
         case 'EXPENSE':
           spent += amt;
@@ -194,6 +208,60 @@ export function computeMonthlySummaryFromLedger(
     savedPaise: asPaise(added - spent - removed),
     monthEndAvailablePaise: asPaise(monthEndCash),
   };
+}
+
+/**
+ * Computes a month's cumulative saved amount as:
+ * remaining main money of that month + unused money in categories from that month.
+ */
+export function computeMonthCumulativeSavedPaise(
+  month: YearMonth,
+  entries: readonly LedgerRowLike[],
+): Paise {
+  const { start, endExclusive } = getMonthBounds(month);
+  let main = 0;
+  let categoryUnused = 0;
+
+  for (const entry of entries) {
+    if (entry.isReversed) continue;
+    if (entry.occurredAt < start || entry.occurredAt >= endExclusive) continue;
+    const amt = entry.amountPaise;
+
+    switch (entry.entryType as LedgerEntryType) {
+      case 'MONEY_ADDED':
+        if (!entry.relatedEntryId?.startsWith('CARRY_SAVED:')) {
+          main += amt;
+        }
+        break;
+      case 'MONEY_REMOVED':
+        main -= amt;
+        break;
+      case 'CATEGORY_ALLOCATED':
+      case 'CATEGORY_TOP_UP':
+        main -= amt;
+        categoryUnused += amt;
+        break;
+      case 'CATEGORY_RETURNED':
+        main += amt;
+        categoryUnused -= amt;
+        break;
+      case 'EXPENSE':
+        if (entry.categoryId === null) {
+          main -= amt;
+        } else {
+          categoryUnused -= amt;
+        }
+        break;
+      case 'FRIEND_LOAN':
+        main -= amt;
+        break;
+      case 'FRIEND_REPAYMENT':
+        main += amt;
+        break;
+    }
+  }
+
+  return asPaise(main + categoryUnused);
 }
 
 export function computeLoanStatus(

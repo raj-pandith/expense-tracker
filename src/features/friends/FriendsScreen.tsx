@@ -3,44 +3,50 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { useFinance } from '../../data/FinanceProvider';
 import { DomainError } from '../../domain/types';
 import { palette, radii, spacing } from '../../theme/tokens';
+import { formatShortDate } from '../../utils/date';
 import { formatInr, inrToPaise } from '../../utils/money';
 
 export function FriendsScreen() {
   const { store, version, refresh } = useFinance();
   const [friendName, setFriendName] = useState('');
-  const [selectedFriendId, setSelectedFriendId] = useState<string | null>(null);
   const [loanAmount, setLoanAmount] = useState('');
+  const [loanReason, setLoanReason] = useState('');
   const [repayLoanId, setRepayLoanId] = useState<string | null>(null);
   const [repayAmount, setRepayAmount] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const friends = useMemo(() => store.listFriends(), [store, version]);
   const loans = useMemo(() => store.listLoans(), [store, version]);
+  const mainMoneyPaise = useMemo(() => store.getBalances().mainMoneyPaise, [store, version]);
 
-  const handleAddFriend = () => {
+  const handleAddFriendAndLend = () => {
     try {
       setError(null);
-      const id = store.addFriend({ displayName: friendName });
-      setFriendName('');
-      setSelectedFriendId(id);
-      refresh();
-    } catch (e) {
-      setError(e instanceof DomainError ? e.message : 'Unable to add friend.');
-    }
-  };
+      const trimmedName = friendName.trim();
+      if (!trimmedName) {
+        throw new DomainError('VALIDATION_ERROR', 'Friend name is required.');
+      }
+      const principalPaise = inrToPaise(loanAmount);
+      if (principalPaise > mainMoneyPaise) {
+        throw new DomainError('INSUFFICIENT_MAIN_BALANCE', 'Insufficient Main Money balance.');
+      }
 
-  const handleCreateLoan = () => {
-    try {
-      setError(null);
-      if (!selectedFriendId) throw new DomainError('FRIEND_NOT_FOUND', 'Select a friend first.');
+      const existing = friends.find(
+        (f) => f.displayName.trim().toLowerCase() === trimmedName.toLowerCase(),
+      );
+      const friendId = existing ? existing.id : store.addFriend({ displayName: trimmedName });
       store.createLoan({
-        friendId: selectedFriendId,
-        principalPaise: inrToPaise(loanAmount),
+        friendId,
+        principalPaise,
+        note: loanReason.trim() || undefined,
       });
+
+      setFriendName('');
       setLoanAmount('');
+      setLoanReason('');
       refresh();
     } catch (e) {
-      setError(e instanceof DomainError ? e.message : 'Unable to create loan.');
+      setError(e instanceof DomainError ? e.message : 'Unable to lend money.');
     }
   };
 
@@ -56,55 +62,49 @@ export function FriendsScreen() {
     }
   };
 
+  const handleDeleteRepaidLoan = (loanId: string) => {
+    try {
+      setError(null);
+      store.deleteRepaidLoan(loanId);
+      refresh();
+    } catch (e) {
+      setError(e instanceof DomainError ? e.message : 'Unable to delete loan.');
+    }
+  };
+
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
       <View style={styles.card}>
-        <Text style={styles.title}>Add Friend</Text>
-        <View style={styles.inlineRow}>
+        <Text style={styles.title}>Lend to Friend (from Main Money)</Text>
+        <View style={styles.stack}>
           <TextInput
             value={friendName}
             onChangeText={setFriendName}
             placeholder="Friend name"
-            style={[styles.input, { flex: 1 }]}
+            style={styles.input}
           />
-          <Pressable onPress={handleAddFriend} style={styles.btn}>
-            <Text style={styles.btnText}>Add</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      {friends.length > 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.title}>Lend Money (from Main Money)</Text>
-          <View style={styles.chipWrap}>
-            {friends.map((f) => (
-              <Pressable
-                key={f.id}
-                onPress={() => setSelectedFriendId(f.id)}
-                style={[styles.chip, selectedFriendId === f.id && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, selectedFriendId === f.id && styles.chipTextActive]}>
-                  {f.displayName}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          <TextInput
+            value={loanReason}
+            onChangeText={setLoanReason}
+            placeholder="Reason (optional)"
+            style={styles.input}
+          />
           <View style={styles.inlineRow}>
             <TextInput
               value={loanAmount}
               onChangeText={setLoanAmount}
               keyboardType="decimal-pad"
-              placeholder="Amount (₹)"
+              placeholder="Amount lent (₹)"
               style={[styles.input, { flex: 1 }]}
             />
-            <Pressable onPress={handleCreateLoan} style={styles.btn}>
+            <Pressable onPress={handleAddFriendAndLend} style={styles.btn}>
               <Text style={styles.btnText}>Lend</Text>
             </Pressable>
           </View>
         </View>
-      ) : null}
+      </View>
 
       <View style={styles.card}>
         <Text style={styles.title}>Loans & Repayments</Text>
@@ -119,6 +119,10 @@ export function FriendsScreen() {
               </View>
               <Text style={styles.loanMeta}>
                 Outstanding: {formatInr(loan.outstandingPaise)} of {formatInr(loan.principalPaise)}
+              </Text>
+              <Text style={styles.loanMeta}>
+                Date: {formatShortDate(loan.lentAt)}
+                {loan.note ? ` · Reason: ${loan.note}` : ''}
               </Text>
               {loan.outstandingPaise > 0 ? (
                 repayLoanId === loan.id ? (
@@ -139,7 +143,40 @@ export function FriendsScreen() {
                     <Text style={styles.repayText}>Record Repayment</Text>
                   </Pressable>
                 )
-              ) : null}
+              ) : (
+                (() => {
+                  const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
+                  const canDelete =
+                    loan.lastRepaidAt !== null &&
+                    Date.now() - new Date(loan.lastRepaidAt).getTime() >= oneWeekMs;
+                  return (
+                    <View style={styles.deleteRow}>
+                      <Pressable
+                        onPress={() => handleDeleteRepaidLoan(loan.id)}
+                        disabled={!canDelete}
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: !canDelete }}
+                        accessibilityLabel={`Delete repaid loan for ${loan.friendName}`}
+                        style={[styles.deleteBtn, !canDelete && styles.deleteBtnDisabled]}
+                      >
+                        <Text
+                          style={[
+                            styles.deleteBtnText,
+                            !canDelete && styles.deleteBtnTextDisabled,
+                          ]}
+                        >
+                          Delete
+                        </Text>
+                      </Pressable>
+                      {!canDelete ? (
+                        <Text style={styles.deleteHint}>
+                          Available 1 week after repayment
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                })()
+              )}
             </View>
           ))
         )}
@@ -159,6 +196,7 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
   },
   title: { fontSize: 15, fontWeight: '700', color: palette.ink, marginBottom: spacing.sm },
+  stack: { gap: spacing.sm },
   inlineRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
   input: {
     borderWidth: 1,
@@ -201,5 +239,24 @@ const styles = StyleSheet.create({
   loanMeta: { fontSize: 13, color: palette.inkMuted, marginTop: 2, fontVariant: ['tabular-nums'] },
   repayLink: { marginTop: 6 },
   repayText: { fontSize: 13, fontWeight: '600', color: palette.accent },
+  deleteRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  deleteBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: palette.redSoft,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radii.sm,
+  },
+  deleteBtnDisabled: {
+    backgroundColor: palette.surfaceMuted,
+  },
+  deleteBtnText: { fontSize: 12, fontWeight: '700', color: palette.red },
+  deleteBtnTextDisabled: { color: palette.inkSubtle },
+  deleteHint: { fontSize: 11, color: palette.inkSubtle },
   errorText: { color: palette.red, fontSize: 13, fontWeight: '600' },
 });

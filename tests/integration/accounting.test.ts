@@ -156,6 +156,7 @@ describe('Accounting & LedgerService (SQLite Integration)', () => {
     expect(dec.monthEndAvailablePaise).toBe(300000);
 
     expect(ledger.getCumulativeSavedPaise()).toBe(300000);
+    expect(ledger.getCumulativeSavedPaise('2026-12')).toBe(500000);
   });
 
   it('handles friend lending, partial/full repayments, overdue status, and savings isolation', () => {
@@ -264,6 +265,64 @@ describe('Accounting & LedgerService (SQLite Integration)', () => {
     );
     expect(() => ledger.renameCategory(catId, '   ')).toThrow(/Category name is required/);
     expect(() => ledger.renameCategory('cat_missing', 'Other')).toThrow(/Category not found/);
+  });
+
+  it('deletes only fully repaid loans and keeps main money intact', () => {
+    ledger.addMoney({ amountPaise: inrToPaise('2000'), occurredAt: '2026-11-01T10:00:00.000' });
+    const friendId = lending.addFriend({ displayName: 'Riya' });
+    const loanId = lending.createLoan({
+      friendId,
+      principalPaise: inrToPaise('500'),
+      lentAt: '2026-11-02T10:00:00.000',
+    });
+
+    expect(() => lending.deleteRepaidLoan(loanId)).toThrow(/Only fully repaid loans/);
+
+    lending.recordRepayment({
+      loanId,
+      amountPaise: inrToPaise('500'),
+      paidAt: '2026-11-05T10:00:00.000',
+    });
+    lending.deleteRepaidLoan(loanId);
+
+    // Recent repayment (< 1 week) cannot be deleted yet
+    const recentLoanId = lending.createLoan({
+      friendId,
+      principalPaise: inrToPaise('300'),
+      lentAt: new Date().toISOString(),
+    });
+    lending.recordRepayment({
+      loanId: recentLoanId,
+      amountPaise: inrToPaise('300'),
+      paidAt: new Date().toISOString(),
+    });
+    expect(() => lending.deleteRepaidLoan(recentLoanId)).toThrow(/1 week/);
+
+    expect(lending.listLoans()).toHaveLength(1);
+    expect(ledger.getBalances().mainMoneyPaise).toBe(inrToPaise('2000'));
+    expect(ledger.reconcile()).toEqual({ ok: true, discrepancyPaise: 0 });
+  });
+
+  it('carries prior-month savings to Main Money only when explicitly requested', () => {
+    const manualLedger = new LedgerService(db, { manualPriorCarryOver: true });
+    manualLedger.addMoney({
+      amountPaise: inrToPaise('5000'),
+      occurredAt: '2025-01-10T10:00:00.000',
+    });
+    manualLedger.createCategory({
+      name: 'Food',
+      initialAllocationPaise: inrToPaise('2000'),
+      occurredAt: '2025-01-11T10:00:00.000',
+    });
+
+    // Prior month is excluded from Main Money and category left balance resets in new month
+    expect(manualLedger.getBalances().mainMoneyPaise).toBe(0);
+    expect(manualLedger.listCategoryBalances()[0].remainingPaise).toBe(0);
+
+    manualLedger.carrySavedMonthToMain('2025-01');
+    expect(manualLedger.getBalances().mainMoneyPaise).toBe(inrToPaise('5000'));
+
+    expect(() => manualLedger.carrySavedMonthToMain('2025-01')).toThrow(/already added/);
   });
 });
 

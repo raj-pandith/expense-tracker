@@ -23,14 +23,16 @@ class NativeFinanceStore implements IFinanceStore {
     const sqlite = SQLite.openDatabaseSync('expense_tracker.db');
     initializeDatabaseSchema({ exec: (sql: string) => sqlite.execSync(sql) });
     this.db = drizzle(sqlite, { schema }) as unknown as AppDatabase;
-    this.ledger = new LedgerService(this.db);
+    this.ledger = new LedgerService(this.db, { manualPriorCarryOver: true });
     this.lending = new LendingService(this.db);
     this.cleanup = new CleanupService(this.db);
   }
 
   getBalances = () => this.ledger.getBalances();
   getMonthlySummary = (month: string) => this.ledger.getMonthlySummary(month);
-  getCumulativeSavedPaise = () => this.ledger.getCumulativeSavedPaise();
+  getCumulativeSavedPaise = (beforeMonth?: string) =>
+    this.ledger.getCumulativeSavedPaise(beforeMonth);
+  carrySavedMonthToMain = (month: string) => this.ledger.carrySavedMonthToMain(month);
   listCategoryBalances = (includeArchived = false) =>
     this.ledger.listCategoryBalances(includeArchived);
 
@@ -59,6 +61,7 @@ class NativeFinanceStore implements IFinanceStore {
         categoryName: r.categoryId ? (catMap.get(r.categoryId) ?? null) : null,
         friendId: r.friendId,
         loanId: r.loanId,
+        relatedEntryId: r.relatedEntryId,
         title: r.title,
         merchant: r.merchant,
         note: r.note,
@@ -121,6 +124,7 @@ class NativeFinanceStore implements IFinanceStore {
   }) => this.lending.createLoan(input);
   recordRepayment = (input: { loanId: string; amountPaise: Paise; paidAt?: string; note?: string }) =>
     this.lending.recordRepayment(input);
+  deleteRepaidLoan = (loanId: string) => this.lending.deleteRepaidLoan(loanId);
 
   exportBackupSnapshot(includesAttachments = false): BackupSnapshot {
     return {
@@ -208,6 +212,17 @@ class NativeFinanceStore implements IFinanceStore {
 
   previewCleanup = (cutoffIso: string) => this.cleanup.previewOutdatedData(cutoffIso);
   executeCleanup = (cutoffIso: string) => this.cleanup.executeCleanup(cutoffIso);
+
+  resetAllData(): void {
+    this.db.transaction((tx) => {
+      tx.delete(schema.loanRepayments).run();
+      tx.delete(schema.ledgerEntries).run();
+      tx.delete(schema.loans).run();
+      tx.delete(schema.friends).run();
+      tx.delete(schema.categories).run();
+      tx.delete(schema.monthlySnapshots).run();
+    });
+  }
 }
 
 let singleton: IFinanceStore | null = null;

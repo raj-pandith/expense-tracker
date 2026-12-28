@@ -1,5 +1,6 @@
 import { LedgerEntryView } from '../../domain/store';
 import { CategoryBalance, MonthlySummary, YearMonth } from '../../domain/types';
+import { formatYearMonth } from '../../utils/date';
 import { formatInr } from '../../utils/money';
 
 function escapeHtml(raw: string): string {
@@ -64,7 +65,7 @@ export function buildMonthlyReportHtml(input: {
   </style>
 </head>
 <body>
-  <h1>Expense Tracker Report — ${escapeHtml(input.month)}</h1>
+  <h1>Expense Tracker Report — ${escapeHtml(formatYearMonth(input.month))}</h1>
   <div class="meta">Currency: INR (₹) · Generated: ${escapeHtml(generated)}</div>
 
   <div class="grid">

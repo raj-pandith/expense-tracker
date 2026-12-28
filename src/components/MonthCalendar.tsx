@@ -61,28 +61,32 @@ export function MonthCalendar({
               return <View key={cIdx} style={styles.cellEmpty} />;
             }
             const isSelected = selectedDate === cell.isoDate;
-            const isFuture = cell.isoDate > todayIsoDate;
             const hasExpense = expenseDates.has(cell.isoDate);
-            const isNoSpendDay = !isFuture && !hasExpense;
 
             return (
               <Pressable
                 key={cell.isoDate}
                 accessibilityRole="button"
-                accessibilityLabel={`${cell.isoDate}${isNoSpendDay ? ', no expenses' : ''}`}
+                accessibilityLabel={`${cell.isoDate}${hasExpense ? ', has expenses' : ''}`}
                 onPress={() => onSelectDate(isSelected ? null : cell.isoDate)}
-                style={[styles.cell, isSelected && styles.cellSelected]}
+                style={styles.cell}
               >
-                <Text style={[styles.dayText, isSelected && styles.dayTextSelected]}>
-                  {cell.day}
-                </Text>
-                {isNoSpendDay ? (
-                  <View style={styles.noSpendDot} />
-                ) : hasExpense ? (
-                  <View style={styles.spendDot} />
-                ) : (
-                  <View style={styles.dotSpacer} />
-                )}
+                <View
+                  style={[
+                    styles.dayCircle,
+                    isSelected && !hasExpense && styles.dayCircleSelected,
+                    hasExpense && styles.dayCircleExpense,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.dayText,
+                      (hasExpense || isSelected) && styles.dayTextHighlight,
+                    ]}
+                  >
+                    {cell.day}
+                  </Text>
+                </View>
               </Pressable>
             );
           })}
@@ -122,8 +126,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radii.sm,
   },
-  cellSelected: {
-    backgroundColor: palette.accent,
+  dayCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayCircleExpense: {
+    backgroundColor: palette.red,
+  },
+  dayCircleSelected: {
+    backgroundColor: palette.inkMuted,
   },
   dayText: {
     fontSize: 13,
@@ -131,16 +145,9 @@ const styles = StyleSheet.create({
     color: palette.ink,
     fontVariant: ['tabular-nums'],
   },
-  dayTextSelected: {
+  dayTextHighlight: {
     color: '#FFFFFF',
     fontWeight: '700',
-  },
-  noSpendDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: palette.green,
-    marginTop: 2,
   },
   spendDot: {
     width: 5,
