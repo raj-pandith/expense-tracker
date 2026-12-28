@@ -1,20 +1,286 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { AddCategoryModal, AddExpenseModal, AddMoneyModal } from './src/components/ActionModals';
+import { AnimatedScreen, PressScale } from './src/components/AnimatedTransition';
+import { FinanceProvider, useFinance } from './src/data/FinanceProvider';
+import { DockEdge, YearMonth } from './src/domain/types';
+import { FriendsScreen } from './src/features/friends/FriendsScreen';
+import { HomeScreen } from './src/features/home/HomeScreen';
+import { SettingsScreen } from './src/features/settings/SettingsScreen';
+import { TransactionsScreen } from './src/features/transactions/TransactionsScreen';
+import { elevation, palette, radii, spacing } from './src/theme/tokens';
+import { formatInr, inrToPaise } from './src/utils/money';
+
+type TabKey = 'home' | 'transactions' | 'friends' | 'settings';
+
+const TABS: Array<{ key: TabKey; label: string }> = [
+  { key: 'home', label: 'Overview' },
+  { key: 'transactions', label: 'History' },
+  { key: 'friends', label: 'Friends' },
+  { key: 'settings', label: 'Settings' },
+];
+
+function AppShell() {
+  const { store, version, refresh } = useFinance();
+  const [tab, setTab] = useState<TabKey>('home');
+  const [txInitialMonth, setTxInitialMonth] = useState<YearMonth | undefined>(undefined);
+
+  const [showAddMoney, setShowAddMoney] = useState(false);
+  const [showAddExpense, setShowAddExpense] = useState(false);
+  const [showAddCategory, setShowAddCategory] = useState(false);
+  const [fabDock, setFabDock] = useState<DockEdge>('right');
+
+  const balances = useMemo(() => store.getBalances(), [store, version]);
+  const categories = useMemo(() => store.listCategoryBalances(), [store, version]);
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
+      <StatusBar style="dark" />
+
+      {/* Editorial Header */}
+      <View style={styles.topBar}>
+        <View>
+          <Text style={styles.brandOverline}>PERSONAL LEDGER</Text>
+          <Text style={styles.appTitle}>
+            {tab === 'home'
+              ? 'Overview'
+              : tab === 'transactions'
+                ? 'Transactions'
+                : tab === 'friends'
+                  ? 'Friends & Lending'
+                  : 'Settings & Backup'}
+          </Text>
+        </View>
+        <View style={styles.cashPill}>
+          <Text style={styles.cashPillLabel}>AVAILABLE</Text>
+          <Text style={styles.cashPillVal}>{formatInr(balances.totalAvailableCashPaise)}</Text>
+        </View>
+      </View>
+
+      {/* Animated Page Viewport */}
+      <View style={styles.body}>
+        <AnimatedScreen screenKey={tab}>
+          {tab === 'home' ? (
+            <HomeScreen
+              onOpenNewCategory={() => setShowAddCategory(true)}
+              onOpenTransactions={(month) => {
+                setTxInitialMonth(month);
+                setTab('transactions');
+              }}
+              onOpenFriends={() => setTab('friends')}
+            />
+          ) : null}
+
+          {tab === 'transactions' ? <TransactionsScreen initialMonth={txInitialMonth} /> : null}
+          {tab === 'friends' ? <FriendsScreen /> : null}
+          {tab === 'settings' ? (
+            <SettingsScreen
+              fabDock={fabDock}
+              onToggleFabDock={() => setFabDock((d) => (d === 'right' ? 'left' : 'right'))}
+            />
+          ) : null}
+        </AnimatedScreen>
+
+        {/* Tactile Dockable Floating Actions */}
+        <View
+          style={[
+            styles.fabStack,
+            fabDock === 'right' ? { right: spacing.lg } : { left: spacing.lg },
+          ]}
+        >
+          <PressScale
+            onPress={() => setShowAddMoney(true)}
+            onLongPress={() => setFabDock((d) => (d === 'right' ? 'left' : 'right'))}
+            style={[styles.fab, styles.fabMoney]}
+            accessibilityLabel="Add Money"
+          >
+            <Text style={styles.fabMoneyText}>+ Money</Text>
+          </PressScale>
+          <PressScale
+            onPress={() => setShowAddExpense(true)}
+            onLongPress={() => setFabDock((d) => (d === 'right' ? 'left' : 'right'))}
+            style={[styles.fab, styles.fabExpense]}
+            accessibilityLabel="Add Expense"
+          >
+            <Text style={styles.fabExpenseText}>+ Expense</Text>
+          </PressScale>
+        </View>
+      </View>
+
+      {/* Bottom Navigation Bar */}
+      <View style={styles.bottomBar}>
+        {TABS.map((t) => {
+          const active = tab === t.key;
+          return (
+            <Pressable
+              key={t.key}
+              onPress={() => setTab(t.key)}
+              style={styles.bottomTab}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+            >
+              <View style={[styles.tabIndicator, active && styles.tabIndicatorActive]} />
+              <Text style={[styles.bottomTabText, active && styles.bottomTabTextActive]}>
+                {t.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <AddMoneyModal
+        visible={showAddMoney}
+        onClose={() => setShowAddMoney(false)}
+        onSubmit={(amountStr, note) => {
+          store.addMoney({ amountPaise: inrToPaise(amountStr), note: note || undefined });
+          refresh();
+        }}
+      />
+
+      <AddExpenseModal
+        visible={showAddExpense}
+        onClose={() => setShowAddExpense(false)}
+        categories={categories}
+        onSubmit={(input) => {
+          store.recordExpense({
+            amountPaise: inrToPaise(input.amountStr),
+            categoryId: input.categoryId,
+            title: input.title || undefined,
+            merchant: input.merchant || undefined,
+            note: input.note || undefined,
+          });
+          refresh();
+        }}
+      />
+
+      <AddCategoryModal
+        visible={showAddCategory}
+        onClose={() => setShowAddCategory(false)}
+        mainMoneyPaise={balances.mainMoneyPaise}
+        onSubmit={(name, allocationStr) => {
+          store.createCategory({
+            name,
+            initialAllocationPaise: allocationStr.trim() ? inrToPaise(allocationStr) : undefined,
+          });
+          refresh();
+        }}
+      />
+    </SafeAreaView>
+  );
+}
 
 export default function App() {
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <SafeAreaProvider>
+      <FinanceProvider>
+        <AppShell />
+      </FinanceProvider>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
+  safe: { flex: 1, backgroundColor: palette.canvas },
+  topBar: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: palette.border,
+    backgroundColor: palette.surface,
+  },
+  brandOverline: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: palette.inkSubtle,
+    letterSpacing: 1.1,
+  },
+  appTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: palette.ink,
+    letterSpacing: -0.4,
+    marginTop: 1,
+  },
+  cashPill: {
+    backgroundColor: palette.accentSoft,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radii.sm,
+    alignItems: 'flex-end',
+  },
+  cashPillLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: palette.accent,
+    letterSpacing: 0.8,
+  },
+  cashPillVal: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: palette.accentDark,
+    fontVariant: ['tabular-nums'],
+  },
+  body: { flex: 1, position: 'relative' },
+  fabStack: {
+    position: 'absolute',
+    bottom: spacing.lg,
+    gap: spacing.sm,
+  },
+  fab: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 12,
+    borderRadius: radii.pill,
+    minHeight: 46,
     justifyContent: 'center',
+    alignItems: 'center',
+    ...elevation.floating,
+  },
+  fabMoney: {
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.accent,
+  },
+  fabMoneyText: { color: palette.accent, fontWeight: '700', fontSize: 14 },
+  fabExpense: {
+    backgroundColor: palette.accent,
+  },
+  fabExpenseText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  bottomBar: {
+    flexDirection: 'row',
+    backgroundColor: palette.surface,
+    borderTopWidth: 1,
+    borderTopColor: palette.border,
+    paddingBottom: spacing.xs,
+  },
+  bottomTab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingBottom: 10,
+    minHeight: 50,
+    justifyContent: 'flex-start',
+  },
+  tabIndicator: {
+    width: 28,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: 'transparent',
+    marginBottom: 8,
+  },
+  tabIndicatorActive: {
+    backgroundColor: palette.accent,
+  },
+  bottomTabText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: palette.inkSubtle,
+  },
+  bottomTabTextActive: {
+    color: palette.accent,
+    fontWeight: '700',
   },
 });
