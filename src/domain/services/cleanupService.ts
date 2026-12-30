@@ -19,22 +19,13 @@ export class CleanupService {
 
   previewOutdatedData(cutoffIso: ISODateTime): CleanupPreview {
     const allEntries = this.db.select().from(ledgerEntries).all();
-    const allLoans = this.db.select().from(loans).all();
-    const allReps = this.db.select().from(loanRepayments).all();
-
-    const repMap = new Map<string, number>();
-    for (const r of allReps) {
-      repMap.set(r.loanId, (repMap.get(r.loanId) ?? 0) + r.amountPaise);
-    }
-    const unresolvedLoanIds = new Set(
-      allLoans
-        .filter((l) => l.principalPaise - (repMap.get(l.id) ?? 0) > 0)
-        .map((l) => l.id),
-    );
 
     const oldEntries = allEntries.filter((e) => e.occurredAt < cutoffIso);
     const eligible = oldEntries.filter(
-      (e) => e.loanId === null || !unresolvedLoanIds.has(e.loanId),
+      (e) =>
+        e.loanId === null &&
+        e.entryType !== 'FRIEND_LOAN' &&
+        e.entryType !== 'FRIEND_REPAYMENT',
     );
     const protectedCount = oldEntries.length - eligible.length;
 
@@ -51,24 +42,14 @@ export class CleanupService {
   executeCleanup(cutoffIso: ISODateTime): { deletedCount: number; preservedOpeningMainPaise: Paise } {
     return this.db.transaction((tx) => {
       const allEntries = tx.select().from(ledgerEntries).all();
-      const allLoans = tx.select().from(loans).all();
-      const allReps = tx.select().from(loanRepayments).all();
-
-      const repMap = new Map<string, number>();
-      for (const r of allReps) {
-        repMap.set(r.loanId, (repMap.get(r.loanId) ?? 0) + r.amountPaise);
-      }
-      const unresolvedLoanIds = new Set(
-        allLoans
-          .filter((l) => l.principalPaise - (repMap.get(l.id) ?? 0) > 0)
-          .map((l) => l.id),
-      );
 
       const eligibleIds = allEntries
         .filter(
           (e) =>
             e.occurredAt < cutoffIso &&
-            (e.loanId === null || !unresolvedLoanIds.has(e.loanId)),
+            e.loanId === null &&
+            e.entryType !== 'FRIEND_LOAN' &&
+            e.entryType !== 'FRIEND_REPAYMENT',
         )
         .map((e) => e.id);
 
@@ -94,16 +75,6 @@ export class CleanupService {
         })
         .onConflictDoNothing()
         .run();
-
-      // Remove repayments tied to resolved old loans before deleting ledger entries
-      const resolvedOldLoanIds = new Set(
-        eligibleRows.map((e) => e.loanId).filter((id): id is string => id !== null),
-      );
-      if (resolvedOldLoanIds.size > 0) {
-        tx.delete(loanRepayments)
-          .where(inArray(loanRepayments.loanId, [...resolvedOldLoanIds]))
-          .run();
-      }
 
       tx.delete(ledgerEntries).where(inArray(ledgerEntries.id, eligibleIds)).run();
 

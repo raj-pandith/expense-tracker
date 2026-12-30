@@ -144,38 +144,14 @@ export function FriendsScreen() {
                   </Pressable>
                 )
               ) : (
-                (() => {
-                  const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
-                  const canDelete =
-                    loan.lastRepaidAt !== null &&
-                    Date.now() - new Date(loan.lastRepaidAt).getTime() >= oneWeekMs;
-                  return (
-                    <View style={styles.deleteRow}>
-                      <Pressable
-                        onPress={() => handleDeleteRepaidLoan(loan.id)}
-                        disabled={!canDelete}
-                        accessibilityRole="button"
-                        accessibilityState={{ disabled: !canDelete }}
-                        accessibilityLabel={`Delete repaid loan for ${loan.friendName}`}
-                        style={[styles.deleteBtn, !canDelete && styles.deleteBtnDisabled]}
-                      >
-                        <Text
-                          style={[
-                            styles.deleteBtnText,
-                            !canDelete && styles.deleteBtnTextDisabled,
-                          ]}
-                        >
-                          Delete
-                        </Text>
-                      </Pressable>
-                      {!canDelete ? (
-                        <Text style={styles.deleteHint}>
-                          Available 1 week after repayment
-                        </Text>
-                      ) : null}
-                    </View>
-                  );
-                })()
+                <Pressable
+                  onPress={() => handleDeleteRepaidLoan(loan.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete repaid loan for ${loan.friendName}`}
+                  style={styles.deleteBtn}
+                >
+                  <Text style={styles.deleteBtnText}>Delete</Text>
+                </Pressable>
               )}
             </View>
           ))
@@ -239,24 +215,14 @@ const styles = StyleSheet.create({
   loanMeta: { fontSize: 13, color: palette.inkMuted, marginTop: 2, fontVariant: ['tabular-nums'] },
   repayLink: { marginTop: 6 },
   repayText: { fontSize: 13, fontWeight: '600', color: palette.accent },
-  deleteRow: {
-    marginTop: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
   deleteBtn: {
+    marginTop: 8,
     alignSelf: 'flex-start',
     backgroundColor: palette.redSoft,
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
     borderRadius: radii.sm,
   },
-  deleteBtnDisabled: {
-    backgroundColor: palette.surfaceMuted,
-  },
   deleteBtnText: { fontSize: 12, fontWeight: '700', color: palette.red },
-  deleteBtnTextDisabled: { color: palette.inkSubtle },
-  deleteHint: { fontSize: 11, color: palette.inkSubtle },
   errorText: { color: palette.red, fontSize: 13, fontWeight: '600' },
 });

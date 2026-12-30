@@ -281,24 +281,11 @@ describe('Accounting & LedgerService (SQLite Integration)', () => {
     lending.recordRepayment({
       loanId,
       amountPaise: inrToPaise('500'),
-      paidAt: '2026-11-05T10:00:00.000',
+      paidAt: new Date().toISOString(),
     });
     lending.deleteRepaidLoan(loanId);
 
-    // Recent repayment (< 1 week) cannot be deleted yet
-    const recentLoanId = lending.createLoan({
-      friendId,
-      principalPaise: inrToPaise('300'),
-      lentAt: new Date().toISOString(),
-    });
-    lending.recordRepayment({
-      loanId: recentLoanId,
-      amountPaise: inrToPaise('300'),
-      paidAt: new Date().toISOString(),
-    });
-    expect(() => lending.deleteRepaidLoan(recentLoanId)).toThrow(/1 week/);
-
-    expect(lending.listLoans()).toHaveLength(1);
+    expect(lending.listLoans()).toHaveLength(0);
     expect(ledger.getBalances().mainMoneyPaise).toBe(inrToPaise('2000'));
     expect(ledger.reconcile()).toEqual({ ok: true, discrepancyPaise: 0 });
   });

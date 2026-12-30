@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFinance } from '../../data/FinanceProvider';
 import { CleanupPreview } from '../../domain/services/cleanupService';
@@ -11,6 +11,9 @@ import {
 } from '../../platform/backup/backupService';
 import {
   getNativeBackupStatus,
+  pickNativeBackupFile,
+  saveNativeBackupFile,
+  saveNativeBackupPassphrase,
   scheduleNativeDailyBackup,
   selectNativeBackupFolder,
 } from '../../platform/backup/nativeBackupBridge';
@@ -37,10 +40,22 @@ export function SettingsScreen({
   const [editingTopUpInr, setEditingTopUpInr] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
   const [nativeFolder, setNativeFolder] = useState<string | null>(null);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
   const activeCategories = store.listCategoryBalances();
   const mainMoneyPaise = store.getBalances().mainMoneyPaise;
 
-  const handleManualBackup = () => {
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      getNativeBackupStatus()
+        .then((status) => {
+          if (status.folderName) setNativeFolder(status.folderName);
+          if (status.lastBackupAt) setLastBackupAt(status.lastBackupAt);
+        })
+        .catch(() => undefined);
+    }
+  }, []);
+
+  const handleManualBackup = async () => {
     try {
       setErrorMsg(null);
       setStatusMsg(null);
@@ -58,14 +73,20 @@ export function SettingsScreen({
         URL.revokeObjectURL(url);
         setStatusMsg(`Downloaded encrypted backup: ${filename}`);
       } else {
-        setStatusMsg(`Encrypted backup prepared (${bytes.byteLength} bytes): ${filename}`);
+        await saveNativeBackupPassphrase(passphrase);
+        const saved = await saveNativeBackupFile(filename, bytes);
+        if (saved) {
+          setStatusMsg(`Saved encrypted backup "${filename}" to ${saved.savedTo}.`);
+        } else {
+          setStatusMsg('Backup save cancelled.');
+        }
       }
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : 'Backup failed.');
     }
   };
 
-  const handleWebFilePick = async (bytes: Uint8Array) => {
+  const handleBackupBytesPicked = async (bytes: Uint8Array) => {
     try {
       setErrorMsg(null);
       setStatusMsg(null);
@@ -74,6 +95,21 @@ export function SettingsScreen({
     } catch (e) {
       setPendingRestore(null);
       setErrorMsg(e instanceof Error ? e.message : 'Invalid backup file or wrong passphrase.');
+    }
+  };
+
+  const handleNativeFilePick = async () => {
+    try {
+      setErrorMsg(null);
+      if (!passphrase.trim()) {
+        setErrorMsg('Enter your backup passphrase above before selecting a .etb file.');
+        return;
+      }
+      const bytes = await pickNativeBackupFile();
+      if (!bytes) return;
+      await handleBackupBytesPicked(bytes);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not read backup file.');
     }
   };
 
@@ -90,14 +126,23 @@ export function SettingsScreen({
   };
 
   const handleSelectFolder = async () => {
-    const res = await selectNativeBackupFolder();
-    if (res) {
-      setNativeFolder(res.displayName);
-      await scheduleNativeDailyBackup();
-      const status = await getNativeBackupStatus();
-      setStatusMsg(`Backup folder set to ${res.displayName}. ${status.scheduleNote}`);
-    } else {
-      setStatusMsg('SAF folder picker is available on Android development builds.');
+    try {
+      setErrorMsg(null);
+      const res = await selectNativeBackupFolder();
+      if (res) {
+        setNativeFolder(res.displayName);
+        if (passphrase.trim()) {
+          await saveNativeBackupPassphrase(passphrase);
+        }
+        await scheduleNativeDailyBackup();
+        const status = await getNativeBackupStatus();
+        if (status.lastBackupAt) setLastBackupAt(status.lastBackupAt);
+        setStatusMsg(`Backup folder set to ${res.displayName}. ${status.scheduleNote}`);
+      } else {
+        setStatusMsg('SAF folder picker is available on Android development builds.');
+      }
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not select backup folder.');
     }
   };
 
@@ -231,6 +276,9 @@ export function SettingsScreen({
           Automatic backups run via Android WorkManager around 9:30 PM (best-effort) and retain 7
           daily files. Manual backups are kept until you delete them.
         </Text>
+        {lastBackupAt ? (
+          <Text style={styles.copy}>Last automatic backup: {lastBackupAt.slice(0, 16).replace('T', ' ')}</Text>
+        ) : null}
 
         <Text style={styles.label}>Backup Passphrase</Text>
         <TextInput
@@ -262,11 +310,18 @@ export function SettingsScreen({
                 const file = ev.target.files?.[0];
                 if (!file) return;
                 const buf = await file.arrayBuffer();
-                await handleWebFilePick(new Uint8Array(buf));
+                await handleBackupBytesPicked(new Uint8Array(buf));
               }}
             />
           </View>
-        ) : null}
+        ) : (
+          <View style={styles.restoreBox}>
+            <Text style={styles.label}>Restore from .etb File (enter passphrase above first)</Text>
+            <Pressable onPress={handleNativeFilePick} style={styles.secondaryBtn}>
+              <Text style={styles.secondaryBtnText}>Select .etb File to Restore</Text>
+            </Pressable>
+          </View>
+        )}
 
         {pendingRestore ? (
           <View style={styles.previewCard}>
@@ -466,38 +521,40 @@ export function SettingsScreen({
         </Pressable>
       </View>
 
-      {/* Testing: Reset & Seed Data */}
-      <View style={styles.card}>
-        <Text style={styles.title}>Testing Tools</Text>
-        <Text style={styles.copy}>
-          Load sample data for testing, or clear all categories, transactions, friends, and loans.
-        </Text>
-        {!confirmReset ? (
-          <View style={styles.btnRow}>
-            <Pressable onPress={handleAddSeedData} style={styles.primaryBtn}>
-              <Text style={styles.primaryBtnText}>Add Seed Data</Text>
-            </Pressable>
-            <Pressable onPress={() => setConfirmReset(true)} style={styles.dangerBtn}>
-              <Text style={styles.primaryBtnText}>Reset All Data</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <View style={styles.previewCard}>
-            <Text style={styles.previewTitle}>Reset all data?</Text>
-            <Text style={styles.copy}>
-              This permanently clears all local records and sets Main Money to ₹0.00.
-            </Text>
+      {/* Testing: Reset & Seed Data (dev builds only) */}
+      {__DEV__ ? (
+        <View style={styles.card}>
+          <Text style={styles.title}>Testing Tools</Text>
+          <Text style={styles.copy}>
+            Load sample data for testing, or clear all categories, transactions, friends, and loans.
+          </Text>
+          {!confirmReset ? (
             <View style={styles.btnRow}>
-              <Pressable onPress={handleConfirmResetData} style={styles.dangerBtn}>
-                <Text style={styles.primaryBtnText}>Confirm Reset</Text>
+              <Pressable onPress={handleAddSeedData} style={styles.primaryBtn}>
+                <Text style={styles.primaryBtnText}>Add Seed Data</Text>
               </Pressable>
-              <Pressable onPress={() => setConfirmReset(false)} style={styles.secondaryBtn}>
-                <Text style={styles.secondaryBtnText}>Cancel</Text>
+              <Pressable onPress={() => setConfirmReset(true)} style={styles.dangerBtn}>
+                <Text style={styles.primaryBtnText}>Reset All Data</Text>
               </Pressable>
             </View>
-          </View>
-        )}
-      </View>
+          ) : (
+            <View style={styles.previewCard}>
+              <Text style={styles.previewTitle}>Reset all data?</Text>
+              <Text style={styles.copy}>
+                This permanently clears all local records and sets Main Money to ₹0.00.
+              </Text>
+              <View style={styles.btnRow}>
+                <Pressable onPress={handleConfirmResetData} style={styles.dangerBtn}>
+                  <Text style={styles.primaryBtnText}>Confirm Reset</Text>
+                </Pressable>
+                <Pressable onPress={() => setConfirmReset(false)} style={styles.secondaryBtn}>
+                  <Text style={styles.secondaryBtnText}>Cancel</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+        </View>
+      ) : null}
     </ScrollView>
   );
 }

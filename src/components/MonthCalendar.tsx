@@ -61,31 +61,34 @@ export function MonthCalendar({
               return <View key={cIdx} style={styles.cellEmpty} />;
             }
             const isSelected = selectedDate === cell.isoDate;
+            const isToday = cell.isoDate === todayIsoDate;
             const hasExpense = expenseDates.has(cell.isoDate);
 
             return (
               <Pressable
                 key={cell.isoDate}
                 accessibilityRole="button"
-                accessibilityLabel={`${cell.isoDate}${hasExpense ? ', has expenses' : ''}`}
+                accessibilityLabel={`${cell.isoDate}${isToday ? ', today' : ''}${hasExpense ? ', has expenses' : ''}`}
                 onPress={() => onSelectDate(isSelected ? null : cell.isoDate)}
                 style={styles.cell}
               >
-                <View
-                  style={[
-                    styles.dayCircle,
-                    isSelected && !hasExpense && styles.dayCircleSelected,
-                    hasExpense && styles.dayCircleExpense,
-                  ]}
-                >
-                  <Text
+                <View style={[styles.todayRing, isToday && styles.todayRingActive]}>
+                  <View
                     style={[
-                      styles.dayText,
-                      (hasExpense || isSelected) && styles.dayTextHighlight,
+                      styles.dayCircle,
+                      isSelected && !hasExpense && styles.dayCircleSelected,
+                      hasExpense && styles.dayCircleExpense,
                     ]}
                   >
-                    {cell.day}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.dayText,
+                        (hasExpense || isSelected) && styles.dayTextHighlight,
+                      ]}
+                    >
+                      {cell.day}
+                    </Text>
+                  </View>
                 </View>
               </Pressable>
             );
@@ -126,10 +129,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radii.sm,
   },
+  todayRing: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    padding: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  todayRingActive: {
+    borderColor: palette.red,
+  },
   dayCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },

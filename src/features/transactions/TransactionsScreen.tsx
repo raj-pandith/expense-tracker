@@ -158,57 +158,65 @@ export function TransactionsScreen({ initialMonth }: { initialMonth?: YearMonth 
         </View>
       ) : (
         <View style={styles.entriesList}>
-          {entries.map((entry, idx) => (
-            <View
-              key={entry.id}
-              style={[
-                styles.rowCard,
-                idx > 0 && styles.rowDivider,
-                entry.isReversed && styles.reversedCard,
-              ]}
-            >
-              <View style={styles.rowTop}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.rowTitle}>
-                    {entry.title || entry.entryType}
-                    {entry.isReversed ? ' (Reversed)' : ''}
-                  </Text>
-                  <Text style={styles.rowMeta}>
-                    {formatShortDate(entry.occurredAt)}
-                    {entry.categoryName ? ` · ${entry.categoryName}` : ''}
-                  </Text>
-                </View>
-                <Text style={styles.rowAmt}>{formatInr(entry.amountPaise)}</Text>
-              </View>
-              {entry.note ? <Text style={styles.rowNote}>{entry.note}</Text> : null}
-              {!entry.isReversed && entry.entryType === 'EXPENSE' ? (
-                pendingReverseId === entry.id ? (
-                  <View style={styles.reverseConfirmRow}>
-                    <Text style={styles.reverseConfirmLabel}>Reverse this entry?</Text>
-                    <Pressable
-                      onPress={() => handleReverse(entry.id)}
-                      style={styles.reverseConfirmBtn}
-                    >
-                      <Text style={styles.reverseConfirmText}>Confirm</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => setPendingReverseId(null)}
-                      style={styles.reverseCancelBtn}
-                    >
-                      <Text style={styles.reverseCancelText}>Cancel</Text>
-                    </Pressable>
+          {entries.map((entry, idx) => {
+            const occurredMs = new Date(entry.occurredAt).getTime();
+            const canReverse =
+              !entry.isReversed &&
+              entry.entryType === 'EXPENSE' &&
+              !Number.isNaN(occurredMs) &&
+              Date.now() - occurredMs <= 12 * 60 * 60 * 1000;
+            return (
+              <View
+                key={entry.id}
+                style={[
+                  styles.rowCard,
+                  idx > 0 && styles.rowDivider,
+                  entry.isReversed && styles.reversedCard,
+                ]}
+              >
+                <View style={styles.rowTop}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowTitle}>
+                      {entry.title || entry.entryType}
+                      {entry.isReversed ? ' (Reversed)' : ''}
+                    </Text>
+                    <Text style={styles.rowMeta}>
+                      {formatShortDate(entry.occurredAt)}
+                      {entry.categoryName ? ` · ${entry.categoryName}` : ''}
+                    </Text>
                   </View>
-                ) : (
-                  <Pressable
-                    onPress={() => setPendingReverseId(entry.id)}
-                    style={styles.reverseBtn}
-                  >
-                    <Text style={styles.reverseText}>Reverse Entry</Text>
-                  </Pressable>
-                )
-              ) : null}
-            </View>
-          ))}
+                  <Text style={styles.rowAmt}>{formatInr(entry.amountPaise)}</Text>
+                </View>
+                {entry.note ? <Text style={styles.rowNote}>{entry.note}</Text> : null}
+                {canReverse ? (
+                  pendingReverseId === entry.id ? (
+                    <View style={styles.reverseConfirmRow}>
+                      <Text style={styles.reverseConfirmLabel}>Reverse this entry?</Text>
+                      <Pressable
+                        onPress={() => handleReverse(entry.id)}
+                        style={styles.reverseConfirmBtn}
+                      >
+                        <Text style={styles.reverseConfirmText}>Confirm</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setPendingReverseId(null)}
+                        style={styles.reverseCancelBtn}
+                      >
+                        <Text style={styles.reverseCancelText}>Cancel</Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={() => setPendingReverseId(entry.id)}
+                      style={styles.reverseBtn}
+                    >
+                      <Text style={styles.reverseText}>Reverse Entry</Text>
+                    </Pressable>
+                  )
+                ) : null}
+              </View>
+            );
+          })}
         </View>
       )}
     </ScrollView>

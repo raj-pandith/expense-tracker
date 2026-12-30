@@ -172,12 +172,41 @@ function AppShell() {
   );
 }
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <SafeAreaView style={[styles.safe, { padding: spacing.lg, justifyContent: 'center' }]}>
+          <Text style={[styles.appTitle, { color: palette.red, marginBottom: spacing.sm }]}>
+            Startup Error
+          </Text>
+          <Text style={{ color: palette.ink, fontSize: 14 }}>
+            {this.state.error.message || String(this.state.error)}
+          </Text>
+        </SafeAreaView>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
-      <FinanceProvider>
-        <AppShell />
-      </FinanceProvider>
+      <AppErrorBoundary>
+        <FinanceProvider>
+          <AppShell />
+        </FinanceProvider>
+      </AppErrorBoundary>
     </SafeAreaProvider>
   );
 }

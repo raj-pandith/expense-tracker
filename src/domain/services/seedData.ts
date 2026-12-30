@@ -23,7 +23,22 @@ export function populateSeedData(store: IFinanceStore): void {
   const prevDate = new Date(curYear, curMonth - 1, 1);
   const prevYear = prevDate.getFullYear();
   const prevMonth = prevDate.getMonth();
+  const oldDate = new Date(curYear - 1, curMonth - 2, 1);
+  const oldYear = oldDate.getFullYear();
+  const oldMonth = oldDate.getMonth();
   const todayDay = now.getDate();
+
+  // 2025 seed data (also >1 year old for cleanup testing)
+  store.addMoney({
+    amountPaise: inrToPaise('12000'),
+    occurredAt: isoAtDay(2025, 5, 1, 9),
+    note: 'June 2025 income',
+  });
+  store.addMoney({
+    amountPaise: inrToPaise('5000'),
+    occurredAt: isoAtDay(oldYear, oldMonth, 1, 9),
+    note: 'Old year income',
+  });
 
   // Previous month income, categories, and expenses
   store.addMoney({
@@ -46,6 +61,47 @@ export function populateSeedData(store: IFinanceStore): void {
     name: 'Bills',
     initialAllocationPaise: inrToPaise('4000'),
     occurredAt: isoAtDay(prevYear, prevMonth, 2, 10),
+  });
+
+  // 2025 category allocations & expenses
+  store.allocateToCategory({
+    categoryId: foodId,
+    amountPaise: inrToPaise('4000'),
+    isTopUp: true,
+    occurredAt: isoAtDay(2025, 5, 3, 10),
+  });
+  store.recordExpense({
+    amountPaise: inrToPaise('2100'),
+    categoryId: foodId,
+    occurredAt: isoAtDay(2025, 5, 14, 13),
+    title: '2025 groceries',
+    merchant: 'SuperMart',
+  });
+  store.allocateToCategory({
+    categoryId: travelId,
+    amountPaise: inrToPaise('2500'),
+    isTopUp: true,
+    occurredAt: isoAtDay(2025, 5, 4, 11),
+  });
+  store.recordExpense({
+    amountPaise: inrToPaise('900'),
+    categoryId: travelId,
+    occurredAt: isoAtDay(2025, 5, 19, 17),
+    title: '2025 train ticket',
+    merchant: 'Railways',
+  });
+  store.allocateToCategory({
+    categoryId: foodId,
+    amountPaise: inrToPaise('2000'),
+    isTopUp: true,
+    occurredAt: isoAtDay(oldYear, oldMonth, 2, 10),
+  });
+  store.recordExpense({
+    amountPaise: inrToPaise('1250'),
+    categoryId: foodId,
+    occurredAt: isoAtDay(oldYear, oldMonth, 10, 14),
+    title: 'Old groceries',
+    merchant: 'Old Mart',
   });
 
   store.recordExpense({
@@ -104,7 +160,15 @@ export function populateSeedData(store: IFinanceStore): void {
     merchant: 'RideApp',
   });
 
-  // Friends & loans (one active partial loan, one fully repaid loan)
+  // Friends & loans (one 2025 loan, one active partial loan, one fully repaid loan)
+  const karanId = store.addFriend({ displayName: 'Karan' });
+  store.createLoan({
+    friendId: karanId,
+    principalPaise: inrToPaise('1500'),
+    lentAt: isoAtDay(2025, 5, 15, 14),
+    note: '2025 bike repair',
+  });
+
   const aaravId = store.addFriend({ displayName: 'Aarav' });
   const aaravLoanId = store.createLoan({
     friendId: aaravId,

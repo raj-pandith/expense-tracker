@@ -177,18 +177,6 @@ export class LendingService {
         throw new DomainError('VALIDATION_ERROR', 'Only fully repaid loans can be deleted.');
       }
 
-      const lastRepaidAt = reps.reduce<string | null>(
-        (latest, r) => (!latest || r.paidAt > latest ? r.paidAt : latest),
-        null,
-      );
-      const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
-      if (!lastRepaidAt || Date.now() - new Date(lastRepaidAt).getTime() < oneWeekMs) {
-        throw new DomainError(
-          'VALIDATION_ERROR',
-          'Repaid loans can only be deleted 1 week after final repayment.',
-        );
-      }
-
       tx.delete(loanRepayments).where(eq(loanRepayments.loanId, loanId)).run();
       tx.delete(ledgerEntries).where(eq(ledgerEntries.loanId, loanId)).run();
       tx.delete(loans).where(eq(loans.id, loanId)).run();

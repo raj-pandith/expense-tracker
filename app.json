@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Expense Tracker",
-    "slug": "expense-tracker",
+    "slug": "expense-tracking",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -26,6 +26,12 @@
       "expo-sqlite",
       "expo-sharing",
       "./plugins/withAndroidBackup"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "612e6ff9-b373-4b3d-8499-80a098c46384"
+      }
+    },
+    "owner": "rajpandith1945s-team"
   }
 }

@@ -35,18 +35,31 @@ describe('Outdated Data Cleanup (Phase 6)', () => {
       lentAt: '2025-03-01T10:00:00.000',
     });
 
+    // Old repaid friend loan (must also be protected!)
+    const oldRepaidLoanId = lending.createLoan({
+      friendId,
+      principalPaise: inrToPaise('500'),
+      lentAt: '2025-02-01T10:00:00.000',
+    });
+    lending.recordRepayment({
+      loanId: oldRepaidLoanId,
+      amountPaise: inrToPaise('500'),
+      paidAt: '2025-02-15T10:00:00.000',
+    });
+
     // Recent entry (< 1 year ago)
     ledger.addMoney({ amountPaise: inrToPaise('5000'), occurredAt: '2026-11-01T10:00:00.000' });
 
     const cutoff = '2025-12-28T00:00:00.000';
     const preview = cleanup.previewOutdatedData(cutoff);
     expect(preview.eligibleEntryCount).toBe(2);
-    expect(preview.protectedLoanEntryCount).toBe(1);
+    expect(preview.protectedLoanEntryCount).toBe(3);
     expect(preview.openingMainPaiseAtCutoff).toBe(800000);
 
     const result = cleanup.executeCleanup(cutoff);
     expect(result.deletedCount).toBe(2);
     expect(result.preservedOpeningMainPaise).toBe(800000);
+    expect(lending.listLoans()).toHaveLength(2);
     expect(lending.listLoans()[0].outstandingPaise).toBe(150000);
   });
 });

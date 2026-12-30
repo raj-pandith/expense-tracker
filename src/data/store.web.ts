@@ -618,17 +618,6 @@ class WebFinanceStore implements IFinanceStore {
     if (loan.principalPaise - repaid > 0) {
       throw new DomainError('VALIDATION_ERROR', 'Only fully repaid loans can be deleted.');
     }
-    const lastRepaidAt = reps.reduce<string | null>(
-      (latest, r) => (!latest || r.paidAt > latest ? r.paidAt : latest),
-      null,
-    );
-    const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
-    if (!lastRepaidAt || Date.now() - new Date(lastRepaidAt).getTime() < oneWeekMs) {
-      throw new DomainError(
-        'VALIDATION_ERROR',
-        'Repaid loans can only be deleted 1 week after final repayment.',
-      );
-    }
 
     this.state.repayments = this.state.repayments.filter((r) => r.loanId !== loanId);
     this.state.entries = this.state.entries.filter((e) => e.loanId !== loanId);
@@ -678,17 +667,13 @@ class WebFinanceStore implements IFinanceStore {
   }
 
   previewCleanup(cutoffIso: ISODateTime): CleanupPreview {
-    const repMap = new Map<string, number>();
-    for (const r of this.state.repayments) {
-      repMap.set(r.loanId, (repMap.get(r.loanId) ?? 0) + r.amountPaise);
-    }
-    const unresolved = new Set(
-      this.state.loans
-        .filter((l) => l.principalPaise - (repMap.get(l.id) ?? 0) > 0)
-        .map((l) => l.id),
-    );
     const oldEntries = this.state.entries.filter((e) => e.occurredAt < cutoffIso);
-    const eligible = oldEntries.filter((e) => e.loanId === null || !unresolved.has(e.loanId));
+    const eligible = oldEntries.filter(
+      (e) =>
+        e.loanId === null &&
+        e.entryType !== 'FRIEND_LOAN' &&
+        e.entryType !== 'FRIEND_REPAYMENT',
+    );
     const bal = computeBalancesFromLedger(eligible);
     return {
       cutoffIso,
@@ -700,18 +685,15 @@ class WebFinanceStore implements IFinanceStore {
 
   executeCleanup(cutoffIso: ISODateTime): { deletedCount: number; preservedOpeningMainPaise: Paise } {
     const preview = this.previewCleanup(cutoffIso);
-    const repMap = new Map<string, number>();
-    for (const r of this.state.repayments) {
-      repMap.set(r.loanId, (repMap.get(r.loanId) ?? 0) + r.amountPaise);
-    }
-    const unresolved = new Set(
-      this.state.loans
-        .filter((l) => l.principalPaise - (repMap.get(l.id) ?? 0) > 0)
-        .map((l) => l.id),
-    );
     const before = this.state.entries.length;
     this.state.entries = this.state.entries.filter(
-      (e) => !(e.occurredAt < cutoffIso && (e.loanId === null || !unresolved.has(e.loanId))),
+      (e) =>
+        !(
+          e.occurredAt < cutoffIso &&
+          e.loanId === null &&
+          e.entryType !== 'FRIEND_LOAN' &&
+          e.entryType !== 'FRIEND_REPAYMENT'
+        ),
     );
     this.persist();
     return {

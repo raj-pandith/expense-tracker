@@ -301,27 +301,48 @@ export function HomeScreen({
                 setSelectedMonth((m) => shiftMonth(m, -1));
                 setSelectedDate(null);
               }}
-              style={styles.navBtn}
+              style={[styles.navBtn, selectedMonth < currentMonth && styles.navBtnRedOutline]}
             >
-              <Text style={styles.navBtnText}>Prev</Text>
+              <Text
+                style={[
+                  styles.navBtnText,
+                  selectedMonth < currentMonth && styles.navBtnTextRed,
+                ]}
+              >
+                Prev
+              </Text>
             </Pressable>
             <Pressable
               onPress={() => {
                 setSelectedMonth(currentMonth);
                 setSelectedDate(null);
               }}
-              style={styles.navBtn}
+              style={[styles.navBtn, selectedMonth === currentMonth && styles.navBtnRedOutline]}
             >
-              <Text style={styles.navBtnText}>Today</Text>
+              <Text
+                style={[
+                  styles.navBtnText,
+                  selectedMonth === currentMonth && styles.navBtnTextRed,
+                ]}
+              >
+                Today
+              </Text>
             </Pressable>
             <Pressable
               onPress={() => {
                 setSelectedMonth((m) => shiftMonth(m, 1));
                 setSelectedDate(null);
               }}
-              style={styles.navBtn}
+              style={[styles.navBtn, selectedMonth > currentMonth && styles.navBtnRedOutline]}
             >
-              <Text style={styles.navBtnText}>Next</Text>
+              <Text
+                style={[
+                  styles.navBtnText,
+                  selectedMonth > currentMonth && styles.navBtnTextRed,
+                ]}
+              >
+                Next
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -619,7 +640,12 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
     backgroundColor: palette.canvas,
   },
+  navBtnRedOutline: {
+    borderColor: palette.red,
+    borderWidth: 1.5,
+  },
   navBtnText: { fontSize: 12, fontWeight: '600', color: palette.ink },
+  navBtnTextRed: { color: palette.red },
   datePreview: {
     backgroundColor: palette.surfaceMuted,
     padding: spacing.sm,

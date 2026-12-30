@@ -39,6 +39,19 @@ function withAndroidBackup(config) {
       for (const file of KOTLIN_FILES) {
         fs.copyFileSync(path.join(srcDir, file), path.join(destDir, file));
       }
+
+      const proguardPath = path.join(
+        modConfig.modRequest.platformProjectRoot,
+        'app',
+        'proguard-rules.pro',
+      );
+      if (fs.existsSync(proguardPath)) {
+        const current = fs.readFileSync(proguardPath, 'utf8');
+        const rule = '-keep class com.expensetracker.backup.** { *; }';
+        if (!current.includes(rule)) {
+          fs.writeFileSync(proguardPath, `${current.trimEnd()}\n${rule}\n`, 'utf8');
+        }
+      }
       return modConfig;
     },
   ]);
