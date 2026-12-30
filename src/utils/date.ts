@@ -63,3 +63,10 @@ export function formatYearMonth(month: YearMonth): string {
 export function nowIso(): ISODateTime {
   return new Date().toISOString();
 }
+
+export function getOutdatedCutoffIso(retentionMonths: number, now: Date = new Date()): ISODateTime {
+  const months = Math.max(1, Math.floor(retentionMonths));
+  const d = new Date(now);
+  d.setMonth(d.getMonth() - months);
+  return d.toISOString();
+}

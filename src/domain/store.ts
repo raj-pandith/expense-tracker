@@ -84,6 +84,8 @@ export interface IFinanceStore {
 
   exportBackupSnapshot(includesAttachments?: boolean): BackupSnapshot;
   restoreFromSnapshot(snapshot: BackupSnapshot): void;
+  getOutdatedRetentionMonths(): number;
+  setOutdatedRetentionMonths(months: number): void;
   previewCleanup(cutoffIso: ISODateTime): CleanupPreview;
   executeCleanup(cutoffIso: ISODateTime): { deletedCount: number; preservedOpeningMainPaise: Paise };
   resetAllData(): void;

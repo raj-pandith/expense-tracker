@@ -47,9 +47,15 @@ function withAndroidBackup(config) {
       );
       if (fs.existsSync(proguardPath)) {
         const current = fs.readFileSync(proguardPath, 'utf8');
-        const rule = '-keep class com.expensetracker.backup.** { *; }';
-        if (!current.includes(rule)) {
-          fs.writeFileSync(proguardPath, `${current.trimEnd()}\n${rule}\n`, 'utf8');
+        const rules = [
+          '-keep class com.expensetracker.backup.** { *; }',
+          '-keep class * extends androidx.room.RoomDatabase { *; }',
+          '-keep class androidx.work.** { *; }',
+          '-dontwarn androidx.work.**',
+        ];
+        const missing = rules.filter((r) => !current.includes(r));
+        if (missing.length > 0) {
+          fs.writeFileSync(proguardPath, `${current.trimEnd()}\n${missing.join('\n')}\n`, 'utf8');
         }
       }
       return modConfig;

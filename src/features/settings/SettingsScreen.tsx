@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFinance } from '../../data/FinanceProvider';
@@ -19,7 +20,19 @@ import {
 } from '../../platform/backup/nativeBackupBridge';
 import { makeManualBackupFilename } from '../../platform/backup/retention';
 import { palette, radii, spacing } from '../../theme/tokens';
-import { formatInr, inrToPaise } from '../../utils/money';
+import { getOutdatedCutoffIso } from '../../utils/date';
+import { asPaise, formatInr, inrToPaise, ZERO_PAISE } from '../../utils/money';
+
+const DEFAULT_BACKUP_PASSPHRASE = 'Backup_passphrase';
+const PASSPHRASE_STORAGE_KEY = 'expense_tracker_backup_passphrase_v1';
+
+function loadInitialPassphrase(): string {
+  if (Platform.OS === 'web' && typeof globalThis.localStorage !== 'undefined') {
+    const saved = globalThis.localStorage.getItem(PASSPHRASE_STORAGE_KEY);
+    if (saved && saved.trim()) return saved;
+  }
+  return DEFAULT_BACKUP_PASSPHRASE;
+}
 
 export function SettingsScreen({
   fabDock,
@@ -28,21 +41,33 @@ export function SettingsScreen({
   fabDock: DockEdge;
   onToggleFabDock: () => void;
 }) {
-  const { store, refresh } = useFinance();
-  const [passphrase, setPassphrase] = useState('');
+  const { store, version, refresh } = useFinance();
+  const [passphrase, setPassphrase] = useState<string>(loadInitialPassphrase);
+  const [editingPassphrase, setEditingPassphrase] = useState(false);
+  const [passphraseDraft, setPassphraseDraft] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pendingRestore, setPendingRestore] = useState<BackupSnapshot | null>(null);
   const [cleanupPreview, setCleanupPreview] = useState<CleanupPreview | null>(null);
+  const [retentionMonthsInput, setRetentionMonthsInput] = useState<string>(() =>
+    String(store.getOutdatedRetentionMonths()),
+  );
   const [pendingDeleteCategory, setPendingDeleteCategory] = useState<CategoryBalance | null>(null);
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [editingCategoryName, setEditingCategoryName] = useState('');
   const [editingTopUpInr, setEditingTopUpInr] = useState('');
+  const [editingMainMoney, setEditingMainMoney] = useState(false);
+  const [mainMoneyInput, setMainMoneyInput] = useState('');
+  const [mainMoneyReason, setMainMoneyReason] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
   const [nativeFolder, setNativeFolder] = useState<string | null>(null);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
   const activeCategories = store.listCategoryBalances();
   const mainMoneyPaise = store.getBalances().mainMoneyPaise;
+  const retentionMonths = store.getOutdatedRetentionMonths();
+  const hasOutdatedData =
+    store.previewCleanup(getOutdatedCutoffIso(retentionMonths)).eligibleEntryCount > 0;
+  void version;
 
   useEffect(() => {
     if (Platform.OS === 'android') {
@@ -102,7 +127,7 @@ export function SettingsScreen({
     try {
       setErrorMsg(null);
       if (!passphrase.trim()) {
-        setErrorMsg('Enter your backup passphrase above before selecting a .etb file.');
+        setErrorMsg('Enter your backup password above before selecting a .etb file.');
         return;
       }
       const bytes = await pickNativeBackupFile();
@@ -147,9 +172,24 @@ export function SettingsScreen({
   };
 
   const handlePreviewCleanup = () => {
-    const cutoff = new Date();
-    cutoff.setFullYear(cutoff.getFullYear() - 1);
-    setCleanupPreview(store.previewCleanup(cutoff.toISOString()));
+    setCleanupPreview(store.previewCleanup(getOutdatedCutoffIso(retentionMonths)));
+  };
+
+  const handleSaveRetentionMonths = () => {
+    try {
+      setErrorMsg(null);
+      const parsed = Number.parseInt(retentionMonthsInput.trim(), 10);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 120) {
+        setErrorMsg('Enter a valid number of months (1 to 120).');
+        return;
+      }
+      store.setOutdatedRetentionMonths(parsed);
+      setCleanupPreview(null);
+      setStatusMsg(`Outdated data threshold set to ${parsed} month(s).`);
+      refresh();
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not update retention months.');
+    }
   };
 
   const handleConfirmCleanup = () => {
@@ -169,12 +209,44 @@ export function SettingsScreen({
       setEditingCategoryId(null);
       setEditingCategoryName('');
       setEditingTopUpInr('');
+      setEditingMainMoney(false);
+      setMainMoneyInput('');
+      setMainMoneyReason('');
       setCleanupPreview(null);
       setPendingRestore(null);
       setStatusMsg('All data has been reset.');
       refresh();
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : 'Could not reset data.');
+    }
+  };
+
+  const handleSaveMainMoney = () => {
+    try {
+      setErrorMsg(null);
+      const trimmed = mainMoneyInput.trim();
+      const targetPaise =
+        trimmed === '0' || trimmed === '0.0' || trimmed === '0.00'
+          ? ZERO_PAISE
+          : inrToPaise(trimmed);
+      const delta = targetPaise - mainMoneyPaise;
+      if (delta === 0) {
+        setEditingMainMoney(false);
+        return;
+      }
+      const note = mainMoneyReason.trim() || 'Main Money adjustment';
+      if (delta > 0) {
+        store.addMoney({ amountPaise: asPaise(delta), note });
+      } else {
+        store.removeMoney({ amountPaise: asPaise(-delta), reason: note });
+      }
+      setEditingMainMoney(false);
+      setMainMoneyInput('');
+      setMainMoneyReason('');
+      setStatusMsg(`Main Money updated to ${formatInr(targetPaise)}.`);
+      refresh();
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not update Main Money.');
     }
   };
 
@@ -246,6 +318,28 @@ export function SettingsScreen({
     }
   };
 
+  const handleSavePassphrase = async () => {
+    try {
+      setErrorMsg(null);
+      const trimmed = passphraseDraft.trim();
+      if (!trimmed) {
+        setErrorMsg('Backup password cannot be empty.');
+        return;
+      }
+      setPassphrase(trimmed);
+      if (Platform.OS === 'web' && typeof globalThis.localStorage !== 'undefined') {
+        globalThis.localStorage.setItem(PASSPHRASE_STORAGE_KEY, trimmed);
+      } else {
+        await saveNativeBackupPassphrase(trimmed);
+      }
+      setEditingPassphrase(false);
+      setPassphraseDraft('');
+      setStatusMsg('Backup password updated.');
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not update password.');
+    }
+  };
+
   const handleConfirmDeleteCategory = () => {
     if (!pendingDeleteCategory) return;
     try {
@@ -271,7 +365,10 @@ export function SettingsScreen({
 
       {/* Backup & Restore */}
       <View style={styles.card}>
-        <Text style={styles.title}>Encrypted Backup & Restore (.etb)</Text>
+        <View style={styles.titleRow}>
+          <Ionicons name="lock-closed-outline" size={17} color={palette.accent} />
+          <Text style={styles.title}>Encrypted Backup & Restore (.etb)</Text>
+        </View>
         <Text style={styles.copy}>
           Automatic backups run via Android WorkManager around 9:30 PM (best-effort) and retain 7
           daily files. Manual backups are kept until you delete them.
@@ -280,29 +377,72 @@ export function SettingsScreen({
           <Text style={styles.copy}>Last automatic backup: {lastBackupAt.slice(0, 16).replace('T', ' ')}</Text>
         ) : null}
 
-        <Text style={styles.label}>Backup Passphrase</Text>
-        <TextInput
-          value={passphrase}
-          onChangeText={setPassphrase}
-          secureTextEntry
-          placeholder="Enter passphrase for encryption/restore"
-          style={styles.input}
-        />
+        <View style={styles.categoryRow}>
+          <View style={styles.categoryMeta}>
+            <Text style={styles.label}>Backup Password</Text>
+            <Text style={styles.copy}>
+              {passphrase === DEFAULT_BACKUP_PASSPHRASE
+                ? 'Default: Backup_passphrase'
+                : 'Custom password set'}
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => {
+              if (editingPassphrase) {
+                setEditingPassphrase(false);
+              } else {
+                setPassphraseDraft(passphrase);
+                setEditingPassphrase(true);
+              }
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Edit Backup Password"
+            style={styles.editChip}
+          >
+            <Text style={styles.editChipText}>{editingPassphrase ? 'Cancel' : 'Edit'}</Text>
+          </Pressable>
+        </View>
+
+        {editingPassphrase ? (
+          <View style={styles.previewCard}>
+            <Text style={styles.label}>New Backup Password</Text>
+            <TextInput
+              value={passphraseDraft}
+              onChangeText={setPassphraseDraft}
+              secureTextEntry
+              placeholder="Enter password for encryption/restore"
+              style={styles.input}
+            />
+            <View style={styles.btnRow}>
+              <Pressable onPress={handleSavePassphrase} style={styles.primaryBtn}>
+                <Text style={styles.primaryBtnText}>Save</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setEditingPassphrase(false)}
+                style={styles.secondaryBtn}
+              >
+                <Text style={styles.secondaryBtnText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
 
         <View style={styles.btnRow}>
-          <Pressable onPress={handleManualBackup} style={styles.primaryBtn}>
+          <Pressable onPress={handleManualBackup} style={[styles.primaryBtn, styles.btnIconRow]}>
+            <Ionicons name="cloud-download-outline" size={15} color="#FFFFFF" />
             <Text style={styles.primaryBtnText}>Download Backup</Text>
           </Pressable>
-          <Pressable onPress={handleSelectFolder} style={styles.secondaryBtn}>
+          <Pressable onPress={handleSelectFolder} style={[styles.secondaryBtn, styles.btnIconRow]}>
+            <Ionicons name="folder-open-outline" size={15} color={palette.ink} />
             <Text style={styles.secondaryBtnText}>
-              {nativeFolder ? `Folder: ${nativeFolder}` : 'Select SAF Folder'}
+              {nativeFolder ? `Folder: ${nativeFolder}` : 'Select Backup Folder'}
             </Text>
           </Pressable>
         </View>
 
         {Platform.OS === 'web' ? (
           <View style={styles.restoreBox}>
-            <Text style={styles.label}>Restore from .etb File (enter passphrase above first)</Text>
+            <Text style={styles.label}>Restore from .etb File (uses backup password above)</Text>
             <input
               type="file"
               accept=".etb"
@@ -316,7 +456,7 @@ export function SettingsScreen({
           </View>
         ) : (
           <View style={styles.restoreBox}>
-            <Text style={styles.label}>Restore from .etb File (enter passphrase above first)</Text>
+            <Text style={styles.label}>Restore from .etb File (uses backup password above)</Text>
             <Pressable onPress={handleNativeFilePick} style={styles.secondaryBtn}>
               <Text style={styles.secondaryBtnText}>Select .etb File to Restore</Text>
             </Pressable>
@@ -347,14 +487,43 @@ export function SettingsScreen({
 
       {/* Outdated Data Cleanup */}
       <View style={styles.card}>
-        <Text style={styles.title}>Outdated Data (1-Year Cleanup)</Text>
+        <View style={styles.titleRow}>
+          <Ionicons name="time-outline" size={17} color={palette.accent} />
+          <Text style={styles.title}>Outdated Data ({retentionMonths}-Month Cleanup)</Text>
+        </View>
         <Text style={styles.copy}>
-          Removes detailed entries older than 1 year while preserving opening balances and
-          unresolved friend loans.
+          Removes detailed entries older than {retentionMonths} month(s) while preserving opening
+          balances and friend loan data. Older records are never removed automatically.
         </Text>
-        <Pressable onPress={handlePreviewCleanup} style={styles.secondaryBtn}>
-          <Text style={styles.secondaryBtnText}>Scan Records Older Than 1 Year</Text>
+
+        <Text style={styles.label}>Maintain Non-Outdated Data (Months)</Text>
+        <View style={styles.btnRow}>
+          <TextInput
+            value={retentionMonthsInput}
+            onChangeText={setRetentionMonthsInput}
+            keyboardType="number-pad"
+            placeholder="e.g. 12"
+            style={[styles.input, { flex: 1 }]}
+          />
+          <Pressable onPress={handleSaveRetentionMonths} style={styles.primaryBtn}>
+            <Text style={styles.primaryBtnText}>Save</Text>
+          </Pressable>
+        </View>
+
+        <Pressable
+          onPress={handlePreviewCleanup}
+          style={[styles.secondaryBtn, styles.outdatedBtnWrap, hasOutdatedData && styles.outdatedBtnFocus]}
+        >
+          <Text style={styles.secondaryBtnText}>
+            Scan Records Older Than {retentionMonths} Month(s)
+          </Text>
+          {hasOutdatedData ? <View style={styles.outdatedDot} /> : null}
         </Pressable>
+        {hasOutdatedData ? (
+          <Text style={styles.outdatedAlertText}>
+            Outdated records found — review and remove them manually.
+          </Text>
+        ) : null}
 
         {cleanupPreview ? (
           <View style={styles.previewCard}>
@@ -377,9 +546,69 @@ export function SettingsScreen({
         ) : null}
       </View>
 
+      {/* Main Money */}
+      <View style={styles.card}>
+        <View style={styles.categoryRow}>
+          <View style={styles.categoryMeta}>
+            <View style={styles.titleRow}>
+              <Ionicons name="wallet-outline" size={17} color={palette.accent} />
+              <Text style={styles.title}>Main Money</Text>
+            </View>
+            <Text style={styles.copy}>Current: {formatInr(mainMoneyPaise)}</Text>
+          </View>
+          <Pressable
+            onPress={() => {
+              if (editingMainMoney) {
+                setEditingMainMoney(false);
+              } else {
+                setMainMoneyInput((mainMoneyPaise / 100).toFixed(2));
+                setMainMoneyReason('');
+                setEditingMainMoney(true);
+              }
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Edit Main Money"
+            style={styles.editChip}
+          >
+            <Text style={styles.editChipText}>{editingMainMoney ? 'Cancel' : 'Edit'}</Text>
+          </Pressable>
+        </View>
+
+        {editingMainMoney ? (
+          <View style={styles.previewCard}>
+            <Text style={styles.label}>New Main Money Amount (₹)</Text>
+            <TextInput
+              value={mainMoneyInput}
+              onChangeText={setMainMoneyInput}
+              keyboardType="decimal-pad"
+              placeholder="e.g. 15000"
+              style={styles.input}
+            />
+            <Text style={styles.label}>Reason / Note (optional)</Text>
+            <TextInput
+              value={mainMoneyReason}
+              onChangeText={setMainMoneyReason}
+              placeholder="e.g. Cash count correction"
+              style={styles.input}
+            />
+            <View style={styles.btnRow}>
+              <Pressable onPress={handleSaveMainMoney} style={styles.primaryBtn}>
+                <Text style={styles.primaryBtnText}>Save</Text>
+              </Pressable>
+              <Pressable onPress={() => setEditingMainMoney(false)} style={styles.secondaryBtn}>
+                <Text style={styles.secondaryBtnText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+      </View>
+
       {/* Expense Categories */}
       <View style={styles.card}>
-        <Text style={styles.title}>Expense Categories</Text>
+        <View style={styles.titleRow}>
+          <Ionicons name="pricetags-outline" size={17} color={palette.accent} />
+          <Text style={styles.title}>Expense Categories</Text>
+        </View>
         <Text style={styles.copy}>
           Delete categories you no longer need. Any remaining balance returns to Main Money, and
           past transactions keep their history.
@@ -512,7 +741,10 @@ export function SettingsScreen({
 
       {/* UI Preferences */}
       <View style={styles.card}>
-        <Text style={styles.title}>Preferences</Text>
+        <View style={styles.titleRow}>
+          <Ionicons name="options-outline" size={17} color={palette.accent} />
+          <Text style={styles.title}>Preferences</Text>
+        </View>
         <Text style={styles.copy}>Currency: INR (₹) · 100% Offline Local Storage</Text>
         <Pressable onPress={onToggleFabDock} style={styles.secondaryBtn}>
           <Text style={styles.secondaryBtnText}>
@@ -570,6 +802,8 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
     gap: spacing.sm,
   },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  btnIconRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   title: { fontSize: 16, fontWeight: '700', color: palette.ink },
   copy: { fontSize: 13, color: palette.inkMuted, lineHeight: 19 },
   label: { fontSize: 12, fontWeight: '600', color: palette.inkSubtle, marginTop: spacing.xs },
@@ -667,5 +901,24 @@ const styles = StyleSheet.create({
     borderRadius: radii.sm,
     fontSize: 13,
     fontWeight: '600',
+  },
+  outdatedBtnWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  outdatedBtnFocus: {
+    borderColor: palette.red,
+  },
+  outdatedDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: palette.red,
+  },
+  outdatedAlertText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: palette.red,
   },
 });

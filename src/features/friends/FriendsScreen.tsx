@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFinance } from '../../data/FinanceProvider';
@@ -77,18 +78,23 @@ export function FriendsScreen() {
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
       <View style={styles.card}>
-        <Text style={styles.title}>Lend to Friend (from Main Money)</Text>
+        <View style={styles.titleRow}>
+          <Ionicons name="person-add-outline" size={17} color={palette.accent} />
+          <Text style={[styles.title, { marginBottom: 0 }]}>Lend to Friend (from Main Money)</Text>
+        </View>
         <View style={styles.stack}>
           <TextInput
             value={friendName}
             onChangeText={setFriendName}
-            placeholder="Friend name"
+            placeholder="Enter friend name (e.g. Aarav)"
+            placeholderTextColor={palette.inkSubtle}
             style={styles.input}
           />
           <TextInput
             value={loanReason}
             onChangeText={setLoanReason}
-            placeholder="Reason (optional)"
+            placeholder="Reason for lending (optional)"
+            placeholderTextColor={palette.inkSubtle}
             style={styles.input}
           />
           <View style={styles.inlineRow}>
@@ -96,7 +102,8 @@ export function FriendsScreen() {
               value={loanAmount}
               onChangeText={setLoanAmount}
               keyboardType="decimal-pad"
-              placeholder="Amount lent (₹)"
+              placeholder="Enter amount lent in ₹ (e.g. 500)"
+              placeholderTextColor={palette.inkSubtle}
               style={[styles.input, { flex: 1 }]}
             />
             <Pressable onPress={handleAddFriendAndLend} style={styles.btn}>
@@ -107,7 +114,10 @@ export function FriendsScreen() {
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.title}>Loans & Repayments</Text>
+        <View style={styles.titleRow}>
+          <Ionicons name="receipt-outline" size={17} color={palette.accent} />
+          <Text style={[styles.title, { marginBottom: 0 }]}>Loans & Repayments</Text>
+        </View>
         {loans.length === 0 ? (
           <Text style={styles.emptyText}>No loans recorded.</Text>
         ) : (
@@ -131,7 +141,8 @@ export function FriendsScreen() {
                       value={repayAmount}
                       onChangeText={setRepayAmount}
                       keyboardType="decimal-pad"
-                      placeholder="Repay ₹"
+                      placeholder="Enter repaid amount in ₹"
+                      placeholderTextColor={palette.inkSubtle}
                       style={[styles.input, { flex: 1 }]}
                     />
                     <Pressable onPress={() => handleRepay(loan.id)} style={styles.btn}>
@@ -140,6 +151,7 @@ export function FriendsScreen() {
                   </View>
                 ) : (
                   <Pressable onPress={() => setRepayLoanId(loan.id)} style={styles.repayLink}>
+                    <Ionicons name="cash-outline" size={14} color={palette.accent} />
                     <Text style={styles.repayText}>Record Repayment</Text>
                   </Pressable>
                 )
@@ -150,6 +162,7 @@ export function FriendsScreen() {
                   accessibilityLabel={`Delete repaid loan for ${loan.friendName}`}
                   style={styles.deleteBtn}
                 >
+                  <Ionicons name="trash-outline" size={13} color={palette.red} />
                   <Text style={styles.deleteBtnText}>Delete</Text>
                 </Pressable>
               )}
@@ -171,6 +184,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
   },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.sm },
   title: { fontSize: 15, fontWeight: '700', color: palette.ink, marginBottom: spacing.sm },
   stack: { gap: spacing.sm },
   inlineRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
@@ -213,11 +227,14 @@ const styles = StyleSheet.create({
   loanName: { fontSize: 14, fontWeight: '700', color: palette.ink },
   loanStatus: { fontSize: 12, fontWeight: '700', color: palette.accent },
   loanMeta: { fontSize: 13, color: palette.inkMuted, marginTop: 2, fontVariant: ['tabular-nums'] },
-  repayLink: { marginTop: 6 },
+  repayLink: { marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 5 },
   repayText: { fontSize: 13, fontWeight: '600', color: palette.accent },
   deleteBtn: {
     marginTop: 8,
     alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: palette.redSoft,
     paddingHorizontal: spacing.md,
     paddingVertical: 6,

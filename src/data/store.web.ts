@@ -61,6 +61,7 @@ interface WebState {
     paidAt: string;
     note: string | null;
   }>;
+  outdatedRetentionMonths?: number;
 }
 
 const STORAGE_KEY = 'expense_tracker_web_state_v1';
@@ -663,6 +664,20 @@ class WebFinanceStore implements IFinanceStore {
         note: null,
       })),
     };
+    this.persist();
+  }
+
+  getOutdatedRetentionMonths(): number {
+    const m = this.state.outdatedRetentionMonths;
+    return typeof m === 'number' && Number.isFinite(m) && m >= 1 ? m : 12;
+  }
+
+  setOutdatedRetentionMonths(months: number): void {
+    const whole = Math.floor(months);
+    if (!Number.isFinite(whole) || whole < 1 || whole > 120) {
+      throw new DomainError('VALIDATION_ERROR', 'Retention months must be between 1 and 120.');
+    }
+    this.state.outdatedRetentionMonths = whole;
     this.persist();
   }
 

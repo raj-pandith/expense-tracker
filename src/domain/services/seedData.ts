@@ -28,6 +28,25 @@ export function populateSeedData(store: IFinanceStore): void {
   const oldMonth = oldDate.getMonth();
   const todayDay = now.getDate();
 
+  // 2024 seed data (for >12 month outdated cleanup demonstration)
+  store.addMoney({
+    amountPaise: inrToPaise('10000'),
+    occurredAt: isoAtDay(2024, 5, 1, 9),
+    note: '2024 income',
+  });
+  const homeloanId = store.createCategory({
+    name: 'Homeloan',
+    initialAllocationPaise: inrToPaise('8000'),
+    occurredAt: isoAtDay(2024, 5, 2, 10),
+  });
+  store.recordExpense({
+    amountPaise: inrToPaise('5000'),
+    categoryId: homeloanId,
+    occurredAt: isoAtDay(2024, 5, 10, 11),
+    title: '2024 Home Loan EMI',
+    merchant: 'Bank',
+  });
+
   // 2025 seed data (also >1 year old for cleanup testing)
   store.addMoney({
     amountPaise: inrToPaise('12000'),

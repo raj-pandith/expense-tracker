@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -11,15 +12,21 @@ import { HomeScreen } from './src/features/home/HomeScreen';
 import { SettingsScreen } from './src/features/settings/SettingsScreen';
 import { TransactionsScreen } from './src/features/transactions/TransactionsScreen';
 import { elevation, palette, radii, spacing } from './src/theme/tokens';
+import { getOutdatedCutoffIso } from './src/utils/date';
 import { formatInr, inrToPaise } from './src/utils/money';
 
 type TabKey = 'home' | 'transactions' | 'friends' | 'settings';
 
-const TABS: Array<{ key: TabKey; label: string }> = [
-  { key: 'home', label: 'Overview' },
-  { key: 'transactions', label: 'History' },
-  { key: 'friends', label: 'Friends' },
-  { key: 'settings', label: 'Settings' },
+const TABS: Array<{
+  key: TabKey;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  activeIcon: keyof typeof Ionicons.glyphMap;
+}> = [
+  { key: 'home', label: 'Overview', icon: 'grid-outline', activeIcon: 'grid' },
+  { key: 'transactions', label: 'History', icon: 'receipt-outline', activeIcon: 'receipt' },
+  { key: 'friends', label: 'Friends', icon: 'people-outline', activeIcon: 'people' },
+  { key: 'settings', label: 'Settings', icon: 'settings-outline', activeIcon: 'settings' },
 ];
 
 function AppShell() {
@@ -34,6 +41,10 @@ function AppShell() {
 
   const balances = useMemo(() => store.getBalances(), [store, version]);
   const categories = useMemo(() => store.listCategoryBalances(), [store, version]);
+  const hasOutdatedData = useMemo(() => {
+    const months = store.getOutdatedRetentionMonths();
+    return store.previewCleanup(getOutdatedCutoffIso(months)).eligibleEntryCount > 0;
+  }, [store, version]);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
@@ -92,7 +103,10 @@ function AppShell() {
             style={[styles.fab, styles.fabMoney]}
             accessibilityLabel="Add Money"
           >
-            <Text style={styles.fabMoneyText}>+ Money</Text>
+            <View style={styles.fabContent}>
+              <Ionicons name="wallet-outline" size={16} color={palette.accent} />
+              <Text style={styles.fabMoneyText}>Money</Text>
+            </View>
           </PressScale>
           <PressScale
             onPress={() => setShowAddExpense(true)}
@@ -100,7 +114,10 @@ function AppShell() {
             style={[styles.fab, styles.fabExpense]}
             accessibilityLabel="Add Expense"
           >
-            <Text style={styles.fabExpenseText}>+ Expense</Text>
+            <View style={styles.fabContent}>
+              <Ionicons name="add-circle-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.fabExpenseText}>Expense</Text>
+            </View>
           </PressScale>
         </View>
       </View>
@@ -119,13 +136,21 @@ function AppShell() {
             >
               <View style={[styles.tabIndicator, active && styles.tabIndicatorActive]} />
               <View style={styles.tabLabelWrap}>
-                <Text style={[styles.bottomTabText, active && styles.bottomTabTextActive]}>
-                  {t.label}
-                </Text>
+                <Ionicons
+                  name={active ? t.activeIcon : t.icon}
+                  size={18}
+                  color={active ? palette.accent : palette.inkSubtle}
+                />
                 {t.key === 'friends' && balances.outstandingReceivablesPaise > 0 ? (
                   <View style={styles.tabRedDot} />
                 ) : null}
+                {t.key === 'settings' && hasOutdatedData ? (
+                  <View style={styles.tabRedDot} />
+                ) : null}
               </View>
+              <Text style={[styles.bottomTabText, active && styles.bottomTabTextActive]}>
+                {t.label}
+              </Text>
             </Pressable>
           );
         })}
@@ -275,6 +300,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.accent,
   },
+  fabContent: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   fabMoneyText: { color: palette.accent, fontWeight: '700', fontSize: 14 },
   fabExpense: {
     backgroundColor: palette.accent,

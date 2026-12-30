@@ -38,7 +38,11 @@ class BackupWorker(
 
       if (folderUriStr != null && encPassB64 != null && ivB64 != null) {
         val treeUri = Uri.parse(folderUriStr)
-        val dir = DocumentFile.fromTreeUri(applicationContext, treeUri)
+        val rootDir = DocumentFile.fromTreeUri(applicationContext, treeUri)
+        if (rootDir == null || !rootDir.canWrite()) {
+          return Result.retry()
+        }
+        val dir = BackupModule.getOrCreateBackupSubdir(rootDir)
         if (dir == null || !dir.canWrite()) {
           return Result.retry()
         }

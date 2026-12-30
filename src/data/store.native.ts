@@ -10,10 +10,11 @@ import { LendingService } from '../domain/services/lendingService';
 import { BackupSnapshot, validateBackupSnapshot } from '../platform/backup/backupService';
 import { nowIso } from '../utils/date';
 import { FriendView, IFinanceStore, LedgerEntryView } from '../domain/store';
-import { LedgerEntryType, Paise } from '../domain/types';
+import { DomainError, LedgerEntryType, Paise } from '../domain/types';
 import { asPaise } from '../utils/money';
 
 class NativeFinanceStore implements IFinanceStore {
+  private readonly sqlite: SQLite.SQLiteDatabase;
   private readonly db: AppDatabase;
   private readonly ledger: LedgerService;
   private readonly lending: LendingService;
@@ -22,6 +23,7 @@ class NativeFinanceStore implements IFinanceStore {
   constructor() {
     const sqlite = SQLite.openDatabaseSync('expense_tracker.db');
     initializeDatabaseSchema({ exec: (sql: string) => sqlite.execSync(sql) });
+    this.sqlite = sqlite;
     this.db = drizzle(sqlite, { schema }) as unknown as AppDatabase;
     this.ledger = new LedgerService(this.db, { manualPriorCarryOver: true });
     this.lending = new LendingService(this.db);
@@ -208,6 +210,30 @@ class NativeFinanceStore implements IFinanceStore {
           .run();
       }
     });
+  }
+
+  getOutdatedRetentionMonths(): number {
+    try {
+      const row = this.sqlite.getFirstSync<{ value: string }>(
+        'SELECT value FROM kv_prefs WHERE key = ?',
+        ['outdated_retention_months'],
+      );
+      const parsed = row ? Number.parseInt(row.value, 10) : Number.NaN;
+      return Number.isFinite(parsed) && parsed >= 1 ? parsed : 12;
+    } catch {
+      return 12;
+    }
+  }
+
+  setOutdatedRetentionMonths(months: number): void {
+    const whole = Math.floor(months);
+    if (!Number.isFinite(whole) || whole < 1 || whole > 120) {
+      throw new DomainError('VALIDATION_ERROR', 'Retention months must be between 1 and 120.');
+    }
+    this.sqlite.runSync(
+      'INSERT OR REPLACE INTO kv_prefs (key, value) VALUES (?, ?)',
+      ['outdated_retention_months', String(whole)],
+    );
   }
 
   previewCleanup = (cutoffIso: string) => this.cleanup.previewOutdatedData(cutoffIso);

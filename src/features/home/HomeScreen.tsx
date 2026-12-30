@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MonthCalendar } from '../../components/MonthCalendar';
@@ -46,12 +47,12 @@ export function HomeScreen({
   const currentMonth = todayIso.slice(0, 7);
 
   const [selectedMonth, setSelectedMonth] = useState<YearMonth>(currentMonth);
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string | null>(todayIso);
   const [showMainMoneyInfo, setShowMainMoneyInfo] = useState(false);
 
   const summary = useMemo(() => store.getMonthlySummary(selectedMonth), [store, selectedMonth, version]);
   const allEntries = useMemo(() => store.listEntries(), [store, version]);
-  const allCategories = useMemo(() => store.listCategoryBalances(), [store, version]);
+  const allCategories = useMemo(() => store.listCategoryBalances(true), [store, version]);
   const loans = useMemo(() => store.listLoans(), [store, version]);
   const monthEntries = useMemo(
     () => store.listEntries({ month: selectedMonth }),
@@ -90,11 +91,17 @@ export function HomeScreen({
   }, [currentBalances, currentMonth, entriesUpToSelectedMonth, selectedMonth]);
 
   const categories = useMemo(() => {
-    return allCategories.map((c) => ({
+    const mapped = allCategories.map((c) => ({
       ...c,
       ...computeCategoryBalance(c.categoryId, allEntries, selectedMonth),
     }));
-  }, [allCategories, allEntries, selectedMonth]);
+    if (selectedMonth === currentMonth) {
+      return mapped.filter((c) => !c.isArchived);
+    }
+    return mapped.filter(
+      (c) => c.allocatedPaise > 0 || c.spentPaise > 0 || c.returnedPaise > 0,
+    );
+  }, [allCategories, allEntries, currentMonth, selectedMonth]);
 
   const activeLoansCount = useMemo(
     () => loans.filter((l) => l.outstandingPaise > 0).length,
@@ -142,6 +149,11 @@ export function HomeScreen({
       (e) => !e.isReversed && e.entryType === 'EXPENSE' && e.occurredAt.startsWith(selectedDate),
     );
   }, [monthEntries, selectedDate]);
+
+  const selectedDateTotalPaise = useMemo(
+    () => selectedDateExpenses.reduce((sum, e) => sum + e.amountPaise, 0),
+    [selectedDateExpenses],
+  );
 
   const mainMoneyBreakdown = useMemo(() => {
     let priorSavedPaise = 0;
@@ -207,11 +219,13 @@ export function HomeScreen({
                 onPress={() => setShowMainMoneyInfo((prev) => !prev)}
                 accessibilityRole="button"
                 accessibilityLabel="Main Money breakdown"
-                style={[styles.infoIconBtn, showMainMoneyInfo && styles.infoIconBtnActive]}
+                hitSlop={6}
               >
-                <Text style={[styles.infoIconText, showMainMoneyInfo && styles.infoIconTextActive]}>
-                  i
-                </Text>
+                <Ionicons
+                  name={showMainMoneyInfo ? 'information-circle' : 'information-circle-outline'}
+                  size={18}
+                  color={showMainMoneyInfo ? palette.accent : palette.inkMuted}
+                />
               </Pressable>
             </View>
             <Text style={styles.heroMain}>{formatInr(balances.mainMoneyPaise)}</Text>
@@ -294,15 +308,27 @@ export function HomeScreen({
       {/* Section 1: Calendar & Monthly Summary */}
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>{formatYearMonth(selectedMonth)}</Text>
+          <View style={styles.sectionTitleRow}>
+            <Ionicons name="calendar-outline" size={17} color={palette.accent} />
+            <Text style={styles.sectionTitle}>{formatYearMonth(selectedMonth)}</Text>
+          </View>
           <View style={styles.monthNav}>
             <Pressable
               onPress={() => {
                 setSelectedMonth((m) => shiftMonth(m, -1));
                 setSelectedDate(null);
               }}
-              style={[styles.navBtn, selectedMonth < currentMonth && styles.navBtnRedOutline]}
+              style={[
+                styles.navBtn,
+                styles.navBtnRow,
+                selectedMonth < currentMonth && styles.navBtnRedOutline,
+              ]}
             >
+              <Ionicons
+                name="chevron-back"
+                size={13}
+                color={selectedMonth < currentMonth ? palette.red : palette.ink}
+              />
               <Text
                 style={[
                   styles.navBtnText,
@@ -315,7 +341,7 @@ export function HomeScreen({
             <Pressable
               onPress={() => {
                 setSelectedMonth(currentMonth);
-                setSelectedDate(null);
+                setSelectedDate(todayIso);
               }}
               style={[styles.navBtn, selectedMonth === currentMonth && styles.navBtnRedOutline]}
             >
@@ -333,7 +359,11 @@ export function HomeScreen({
                 setSelectedMonth((m) => shiftMonth(m, 1));
                 setSelectedDate(null);
               }}
-              style={[styles.navBtn, selectedMonth > currentMonth && styles.navBtnRedOutline]}
+              style={[
+                styles.navBtn,
+                styles.navBtnRow,
+                selectedMonth > currentMonth && styles.navBtnRedOutline,
+              ]}
             >
               <Text
                 style={[
@@ -343,6 +373,11 @@ export function HomeScreen({
               >
                 Next
               </Text>
+              <Ionicons
+                name="chevron-forward"
+                size={13}
+                color={selectedMonth > currentMonth ? palette.red : palette.ink}
+              />
             </Pressable>
           </View>
         </View>
@@ -360,11 +395,27 @@ export function HomeScreen({
             <Text style={styles.datePreviewTitle}>
               {formatShortDate(selectedDate)} · {selectedDateExpenses.length} expense(s)
             </Text>
-            {selectedDateExpenses.map((e) => (
-              <Text key={e.id} style={styles.datePreviewRow}>
-                {e.title || e.categoryName || 'Direct Main Expense'} — {formatInr(e.amountPaise)}
-              </Text>
-            ))}
+            {selectedDateExpenses.length === 0 ? (
+              <Text style={styles.datePreviewRow}>No expenses on this date.</Text>
+            ) : (
+              <>
+                {selectedDateExpenses.map((e) => (
+                  <View key={e.id} style={styles.datePreviewItemRow}>
+                    <Text style={styles.datePreviewRow}>
+                      {e.title || e.categoryName || 'Direct Main Expense'}
+                    </Text>
+                    <Text style={styles.datePreviewAmt}>{formatInr(e.amountPaise)}</Text>
+                  </View>
+                ))}
+                <View style={styles.datePreviewDivider} />
+                <View style={styles.datePreviewItemRow}>
+                  <Text style={styles.datePreviewTotalLabel}>Total</Text>
+                  <Text style={styles.datePreviewTotalVal}>
+                    {formatInr(selectedDateTotalPaise as never)}
+                  </Text>
+                </View>
+              </>
+            )}
           </View>
         ) : null}
 
@@ -398,7 +449,10 @@ export function HomeScreen({
       {/* Section 2: Categories */}
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Category Budgets</Text>
+          <View style={styles.sectionTitleRow}>
+            <Ionicons name="pie-chart-outline" size={17} color={palette.accent} />
+            <Text style={styles.sectionTitle}>Category Budgets</Text>
+          </View>
           <Pressable onPress={onOpenNewCategory} style={styles.smallActionBtn}>
             <Text style={styles.smallActionText}>+ Category</Text>
           </Pressable>
@@ -441,7 +495,10 @@ export function HomeScreen({
       <View style={[styles.section, styles.sectionRelative]}>
         {balances.outstandingReceivablesPaise > 0 ? <View style={styles.receivableDot} /> : null}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Friends & Lending</Text>
+          <View style={styles.sectionTitleRow}>
+            <Ionicons name="people-outline" size={17} color={palette.accent} />
+            <Text style={styles.sectionTitle}>Friends & Lending</Text>
+          </View>
           <Pressable onPress={onOpenFriends} style={styles.smallActionBtn}>
             <Text style={styles.smallActionText}>Manage</Text>
           </Pressable>
@@ -455,7 +512,10 @@ export function HomeScreen({
 
       {/* Section 5: Cumulative Savings */}
       <View style={[styles.section, { marginBottom: 96 }]}>
-        <Text style={styles.sectionTitle}>Total Cumulative Savings</Text>
+        <View style={styles.sectionTitleRow}>
+          <Ionicons name="trending-up-outline" size={17} color={palette.accent} />
+          <Text style={styles.sectionTitle}>Total Cumulative Savings</Text>
+        </View>
         <Text
           style={[
             styles.cumulativeAmt,
@@ -630,6 +690,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: spacing.sm,
   },
+  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   sectionTitle: { fontSize: 16, fontWeight: '700', color: palette.ink },
   monthNav: { flexDirection: 'row', gap: spacing.xs },
   navBtn: {
@@ -640,6 +701,7 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
     backgroundColor: palette.canvas,
   },
+  navBtnRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   navBtnRedOutline: {
     borderColor: palette.red,
     borderWidth: 1.5,
@@ -653,7 +715,17 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   datePreviewTitle: { fontSize: 12, fontWeight: '700', color: palette.ink, marginBottom: 4 },
+  datePreviewItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 2,
+  },
   datePreviewRow: { fontSize: 12, color: palette.inkMuted },
+  datePreviewAmt: { fontSize: 12, fontWeight: '600', color: palette.ink, fontVariant: ['tabular-nums'] },
+  datePreviewDivider: { height: 1, backgroundColor: palette.border, marginVertical: 4 },
+  datePreviewTotalLabel: { fontSize: 12, fontWeight: '700', color: palette.ink },
+  datePreviewTotalVal: { fontSize: 13, fontWeight: '800', color: palette.ink, fontVariant: ['tabular-nums'] },
   metricsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',

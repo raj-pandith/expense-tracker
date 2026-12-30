@@ -127,17 +127,17 @@ const styles = StyleSheet.create({
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radii.sm,
   },
   todayRing: {
     width: 34,
     height: 34,
-    borderRadius: 17,
+    borderRadius: 999,
     padding: 2,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
     borderColor: 'transparent',
+    overflow: 'hidden',
   },
   todayRingActive: {
     borderColor: palette.red,
@@ -145,9 +145,10 @@ const styles = StyleSheet.create({
   dayCircle: {
     width: 26,
     height: 26,
-    borderRadius: 13,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   dayCircleExpense: {
     backgroundColor: palette.red,

@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFinance } from '../../data/FinanceProvider';
@@ -78,12 +79,16 @@ export function TransactionsScreen({ initialMonth }: { initialMonth?: YearMonth 
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
       <View style={styles.filterBox}>
-        <TextInput
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search title, category, or note..."
-          style={styles.input}
-        />
+        <View style={styles.searchWrap}>
+          <Ionicons name="search-outline" size={16} color={palette.inkSubtle} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search title, category, or note..."
+            placeholderTextColor={palette.inkSubtle}
+            style={styles.searchInput}
+          />
+        </View>
         <View style={styles.selectRow}>
           <Pressable
             onPress={() => setOpenPicker('year')}
@@ -92,7 +97,7 @@ export function TransactionsScreen({ initialMonth }: { initialMonth?: YearMonth 
             style={styles.selectBtn}
           >
             <Text style={styles.selectText}>{selectedYear || 'All Years'}</Text>
-            <Text style={styles.selectChevron}>▾</Text>
+            <Ionicons name="chevron-down" size={15} color={palette.inkMuted} />
           </Pressable>
           <Pressable
             onPress={() => setOpenPicker('month')}
@@ -101,7 +106,7 @@ export function TransactionsScreen({ initialMonth }: { initialMonth?: YearMonth 
             style={styles.selectBtn}
           >
             <Text style={styles.selectText}>{selectedMonthLabel}</Text>
-            <Text style={styles.selectChevron}>▾</Text>
+            <Ionicons name="chevron-down" size={15} color={palette.inkMuted} />
           </Pressable>
         </View>
       </View>
@@ -210,6 +215,7 @@ export function TransactionsScreen({ initialMonth }: { initialMonth?: YearMonth 
                       onPress={() => setPendingReverseId(entry.id)}
                       style={styles.reverseBtn}
                     >
+                      <Ionicons name="arrow-undo-outline" size={13} color={palette.red} />
                       <Text style={styles.reverseText}>Reverse Entry</Text>
                     </Pressable>
                   )
@@ -227,12 +233,18 @@ const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: palette.canvas },
   content: { padding: spacing.lg, gap: spacing.md, paddingBottom: 96 },
   filterBox: { gap: spacing.sm },
-  input: {
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
     backgroundColor: palette.surface,
     borderWidth: 1,
     borderColor: palette.border,
     borderRadius: radii.sm,
     paddingHorizontal: spacing.md,
+  },
+  searchInput: {
+    flex: 1,
     paddingVertical: 10,
     fontSize: 14,
     color: palette.ink,
@@ -320,6 +332,9 @@ const styles = StyleSheet.create({
   rowNote: { fontSize: 12, color: palette.inkMuted, marginTop: 3 },
   reverseBtn: {
     alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     marginTop: 4,
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,

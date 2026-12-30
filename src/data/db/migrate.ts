@@ -105,6 +105,11 @@ CREATE TABLE IF NOT EXISTS app_settings (
   fab_expense_dock_edge TEXT NOT NULL DEFAULT 'right',
   fab_expense_y INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS kv_prefs (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+);
 `;
 
 export function initializeDatabaseSchema(executor: SqlExecutor): void {

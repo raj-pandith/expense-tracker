@@ -57,7 +57,12 @@ class BackupModule(reactContext: ReactApplicationContext) :
     }
     val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     reactApplicationContext.contentResolver.takePersistableUriPermission(uri, flags)
-    val displayName = uri.lastPathSegment ?: "Selected Folder"
+    val rootDir = DocumentFile.fromTreeUri(reactApplicationContext, uri)
+    if (rootDir != null && rootDir.canWrite()) {
+      getOrCreateBackupSubdir(rootDir)
+    }
+    val baseName = uri.lastPathSegment ?: "Selected Folder"
+    val displayName = "$baseName/$BACKUP_SUBDIR"
     reactApplicationContext
       .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       .edit()
@@ -166,17 +171,18 @@ class BackupModule(reactContext: ReactApplicationContext) :
     if (safUriStr != null) {
       try {
         val treeUri = android.net.Uri.parse(safUriStr)
-        val dir = DocumentFile.fromTreeUri(reactApplicationContext, treeUri)
-        if (dir != null && dir.canWrite()) {
-          dir.findFile(filename)?.delete()
-          val doc = dir.createFile("application/octet-stream", filename)
+        val rootDir = DocumentFile.fromTreeUri(reactApplicationContext, treeUri)
+        val backupDir = if (rootDir != null && rootDir.canWrite()) getOrCreateBackupSubdir(rootDir) else null
+        if (backupDir != null && backupDir.canWrite()) {
+          backupDir.findFile(filename)?.delete()
+          val doc = backupDir.createFile("application/octet-stream", filename)
           if (doc != null) {
             reactApplicationContext.contentResolver.openOutputStream(doc.uri)?.use { out ->
               out.write(bytes)
               out.flush()
             }
             val map = Arguments.createMap().apply {
-              putString("savedTo", prefs.getString(KEY_SAF_NAME, null) ?: "SAF Folder")
+              putString("savedTo", prefs.getString(KEY_SAF_NAME, null) ?: "Backup Folder/$BACKUP_SUBDIR")
             }
             promise.resolve(map)
             return
@@ -244,10 +250,17 @@ class BackupModule(reactContext: ReactApplicationContext) :
     const val KEY_ENC_PASS_IV = "enc_passphrase_iv"
     const val KEY_LAST_BACKUP_AT = "last_backup_at"
     const val KEYSTORE_ALIAS = "expense_tracker_backup_key"
+    const val BACKUP_SUBDIR = "expense-tracker-backups"
 
     private const val REQUEST_OPEN_TREE = 4091
     private const val REQUEST_CREATE_DOC = 4092
     private const val REQUEST_OPEN_DOC = 4093
+
+    fun getOrCreateBackupSubdir(rootDir: DocumentFile): DocumentFile? {
+      val existing = rootDir.findFile(BACKUP_SUBDIR)
+      if (existing != null && existing.isDirectory) return existing
+      return rootDir.createDirectory(BACKUP_SUBDIR)
+    }
 
     fun getOrCreateKeystoreKey(): SecretKey {
       val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
